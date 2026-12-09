@@ -33,4 +33,5 @@ if (require.main === module) {
   });
 }
 
-module.exports = { start };
+app.start = start;
+module.exports = app;
