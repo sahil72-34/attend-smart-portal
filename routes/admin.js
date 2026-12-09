@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 const { get, all, run, insert } = require('../db');
@@ -184,8 +185,16 @@ router.get('/audit-logs', authenticate, requireRole('admin', 'super_admin'), asy
   }
 });
 
+function getBackupDir() {
+  if (process.env.BACKUP_DIR) return process.env.BACKUP_DIR;
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), 'attendx-backups');
+  }
+  return path.join(__dirname, '..', 'backups');
+}
+
 async function createDatabaseBackup(actorUsername = 'system') {
-  const backupDir = process.env.BACKUP_DIR || path.join(__dirname, '..', 'backups');
+  const backupDir = getBackupDir();
   if (!fs.existsSync(backupDir)) {
     fs.mkdirSync(backupDir, { recursive: true });
   }
@@ -257,7 +266,7 @@ router.get('/backups/:filename/download', authenticate, requireRole('admin', 'su
     if (!/^attendx-backup-[\w-]+\.json$/.test(safeName)) {
       return res.status(400).json({ error: 'Invalid backup filename.' });
     }
-    const backupDir = process.env.BACKUP_DIR || path.join(__dirname, '..', 'backups');
+    const backupDir = getBackupDir();
     const filePath = path.join(backupDir, safeName);
     if (!fs.existsSync(filePath)) {
       // On ephemeral serverless filesystems, generate a live JSON export on the fly

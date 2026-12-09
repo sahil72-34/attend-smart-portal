@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const USE_POSTGRES = Boolean(process.env.DATABASE_URL);
@@ -44,7 +45,8 @@ function initConnection() {
 
   if (!sqliteDb) {
     const { DatabaseSync } = require('node:sqlite');
-    const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const dataDir = process.env.DATA_DIR || (isServerless ? path.join(os.tmpdir(), 'attendx-data') : path.join(__dirname, '..', 'data'));
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }

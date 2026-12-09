@@ -9,7 +9,7 @@
     "test": "node tests/e2e.test.js"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": "24.x"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
