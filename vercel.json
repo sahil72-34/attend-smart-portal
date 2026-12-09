@@ -1,17 +1,14 @@
 {
   "version": 2,
+  "framework": null,
   "functions": {
     "api/index.js": {
-      "maxDuration": 30,
-      "includeFiles": "{index.html,style.css,script.js,manifest.json,sw.js,icons/**}"
-    },
-    "server.js": {
       "maxDuration": 30,
       "includeFiles": "{index.html,style.css,script.js,manifest.json,sw.js,icons/**}"
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.js" },
+    { "source": "/", "destination": "/api/index.js" },
     { "source": "/(.*)", "destination": "/api/index.js" }
   ]
 }
