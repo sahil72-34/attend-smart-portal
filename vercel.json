@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index.js" },
+    { "source": "/((?!style\\.css|script\\.js|manifest\\.json|sw\\.js|icons/).*)", "destination": "/index.html" }
+  ]
+}

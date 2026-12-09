@@ -1,0 +1,292 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const { get, all, run, insert } = require('../db');
+const {
+  authenticate,
+  requireRole,
+  signSessionToken,
+  setAuthCookie,
+  clearAuthCookie
+} = require('../middleware/auth');
+const { logAudit } = require('../services/audit');
+const { verifyOfficeNetwork, getClientIp } = require('../utils/network');
+const { getPartsInTimezone } = require('../utils/time');
+
+const router = express.Router();
+
+// Simple in-memory login rate limiter (per IP)
+const loginAttempts = new Map();
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip) || { count: 0, resetAt: now + 15 * 60 * 1000 };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + 15 * 60 * 1000;
+  }
+  entry.count += 1;
+  loginAttempts.set(ip, entry);
+  return entry.count <= 30;
+}
+
+router.post('/login', async (req, res) => {
+  try {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(ip)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again in 15 minutes.' });
+    }
+
+    const identifier = String(req.body.username || req.body.email || '').trim();
+    const password = String(req.body.password || '');
+
+    if (!identifier || !password) {
+      return res.status(400).json({ error: 'Username/Email and password are required.' });
+    }
+
+    const user = await get(
+      `SELECT * FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)`,
+      [identifier, identifier]
+    );
+
+    if (!user || !Number(user.is_active)) {
+      return res.status(401).json({ error: 'Invalid credentials or inactive account.' });
+    }
+
+    const valid = await bcrypt.compare(password, user.password_hash);
+    if (!valid) {
+      await logAudit({
+        req,
+        user: { id: user.id, username: user.username, role: user.role },
+        action: 'LOGIN_FAILED',
+        entityType: 'user',
+        entityId: user.id,
+        details: 'Incorrect password'
+      });
+      return res.status(401).json({ error: 'Invalid credentials.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    await run('UPDATE users SET last_login = ? WHERE id = ?', [nowIso, user.id]);
+
+    const token = signSessionToken(user);
+    setAuthCookie(res, token);
+
+    const roleDef = await get('SELECT label, permissions_json FROM roles_permissions WHERE role = ?', [user.role]);
+    const permissions = roleDef ? JSON.parse(roleDef.permissions_json) : [];
+
+    await logAudit({
+      req,
+      user,
+      action: 'LOGIN_SUCCESS',
+      entityType: 'user',
+      entityId: user.id,
+      details: `Logged in as ${user.role}`
+    });
+
+    return res.json({
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        role: user.role,
+        role_label: roleDef ? roleDef.label : user.role,
+        full_name: user.full_name,
+        employee_code: user.employee_code,
+        permissions
+      }
+    });
+  } catch (err) {
+    console.error('[Login Error]', err);
+    return res.status(500).json({ error: 'Login failed due to server error.' });
+  }
+});
+
+router.post('/logout', authenticate, async (req, res) => {
+  await logAudit({
+    req,
+    action: 'LOGOUT',
+    entityType: 'user',
+    entityId: req.user.id,
+    details: 'User logged out'
+  });
+  clearAuthCookie(res);
+  res.json({ ok: true });
+});
+
+router.get('/me', authenticate, async (req, res) => {
+  try {
+    const roleDef = await get('SELECT label, permissions_json FROM roles_permissions WHERE role = ?', [req.user.role]);
+    const settings = await get('SELECT * FROM office_settings WHERE id = 1');
+    const netStatus = verifyOfficeNetwork(req, settings || {});
+    const nowParts = getPartsInTimezone(new Date(), settings?.timezone || 'Asia/Kolkata');
+
+    let employee = null;
+    if (req.user.employee_code) {
+      employee = await get('SELECT * FROM employees WHERE emp_code = ?', [req.user.employee_code]);
+    }
+
+    res.json({
+      user: {
+        ...req.user,
+        role_label: roleDef ? roleDef.label : req.user.role,
+        permissions: roleDef ? JSON.parse(roleDef.permissions_json) : []
+      },
+      employee,
+      network: netStatus,
+      server_time: nowParts,
+      office_settings: settings ? {
+        company_name: settings.company_name,
+        office_start_time: settings.office_start_time,
+        office_end_time: settings.office_end_time,
+        grace_period_minutes: settings.grace_period_minutes,
+        timezone: settings.timezone,
+        office_wifi_label: settings.office_wifi_label,
+        enforce_office_network: Boolean(Number(settings.enforce_office_network)),
+        currency_symbol: settings.currency_symbol
+      } : null
+    });
+  } catch (err) {
+    console.error('[Me Error]', err);
+    res.status(500).json({ error: 'Failed to load profile.' });
+  }
+});
+
+router.post('/change-password', authenticate, async (req, res) => {
+  try {
+    const currentPassword = String(req.body.currentPassword || '');
+    const newPassword = String(req.body.newPassword || '');
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+    const user = await get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+    const ok = await bcrypt.compare(currentPassword, user.password_hash);
+    if (!ok) {
+      return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
+    const hash = await bcrypt.hash(newPassword, 10);
+    await run('UPDATE users SET password_hash = ? WHERE id = ?', [hash, req.user.id]);
+    await logAudit({
+      req,
+      action: 'PASSWORD_CHANGED',
+      entityType: 'user',
+      entityId: req.user.id,
+      details: 'Password updated by user'
+    });
+    res.json({ ok: true, message: 'Password updated successfully.' });
+  } catch (err) {
+    console.error('[Change Password Error]', err);
+    res.status(500).json({ error: 'Failed to change password.' });
+  }
+});
+
+// User Account Management (Admin / Super Admin)
+router.get('/users', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const rows = await all(
+      `SELECT id, username, email, role, full_name, employee_code, is_active, last_login, created_at
+       FROM users ORDER BY id ASC`
+    );
+    res.json({ users: rows });
+  } catch (err) {
+    console.error('[List Users Error]', err);
+    res.status(500).json({ error: 'Failed to fetch users.' });
+  }
+});
+
+router.post('/users', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const username = String(req.body.username || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const role = String(req.body.role || 'employee').trim();
+    const fullName = String(req.body.full_name || '').trim();
+    const employeeCode = req.body.employee_code ? String(req.body.employee_code).trim() : null;
+
+    if (!username || !email || !password || !fullName) {
+      return res.status(400).json({ error: 'Username, email, password, and full name are required.' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+    const allowedRoles = req.user.role === 'super_admin'
+      ? ['super_admin', 'admin', 'guard', 'employee']
+      : ['admin', 'guard', 'employee'];
+    if (!allowedRoles.includes(role)) {
+      return res.status(403).json({ error: 'You cannot assign that role.' });
+    }
+
+    const existing = await get(
+      'SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)',
+      [username, email]
+    );
+    if (existing) {
+      return res.status(409).json({ error: 'Username or email already exists.' });
+    }
+
+    const hash = await bcrypt.hash(password, 10);
+    const created = await insert(
+      `INSERT INTO users (username, email, password_hash, role, full_name, employee_code)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [username, email, hash, role, fullName, employeeCode]
+    );
+
+    await logAudit({
+      req,
+      action: 'USER_CREATED',
+      entityType: 'user',
+      entityId: created.id,
+      details: `Created user ${username} (${role})`
+    });
+
+    const row = await get(
+      'SELECT id, username, email, role, full_name, employee_code, is_active, created_at FROM users WHERE id = ?',
+      [created.id]
+    );
+    res.status(201).json({ user: row });
+  } catch (err) {
+    console.error('[Create User Error]', err);
+    res.status(500).json({ error: 'Failed to create user.' });
+  }
+});
+
+router.patch('/users/:id', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const targetId = parseInt(req.params.id, 10);
+    const target = await get('SELECT * FROM users WHERE id = ?', [targetId]);
+    if (!target) return res.status(404).json({ error: 'User not found.' });
+    if (target.role === 'super_admin' && req.user.role !== 'super_admin') {
+      return res.status(403).json({ error: 'Only Super Admin can modify a Super Admin account.' });
+    }
+
+    if (typeof req.body.is_active !== 'undefined') {
+      if (target.id === req.user.id && !req.body.is_active) {
+        return res.status(400).json({ error: 'You cannot deactivate your own active account.' });
+      }
+      await run('UPDATE users SET is_active = ? WHERE id = ?', [req.body.is_active ? 1 : 0, targetId]);
+    }
+    if (req.body.new_password) {
+      const pw = String(req.body.new_password);
+      if (pw.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      const hash = await bcrypt.hash(pw, 10);
+      await run('UPDATE users SET password_hash = ? WHERE id = ?', [hash, targetId]);
+    }
+
+    await logAudit({
+      req,
+      action: 'USER_UPDATED',
+      entityType: 'user',
+      entityId: targetId,
+      details: 'Updated user status/password'
+    });
+
+    const updated = await get(
+      'SELECT id, username, email, role, full_name, employee_code, is_active, last_login FROM users WHERE id = ?',
+      [targetId]
+    );
+    res.json({ user: updated });
+  } catch (err) {
+    console.error('[Update User Error]', err);
+    res.status(500).json({ error: 'Failed to update user.' });
+  }
+});
+
+module.exports = router;

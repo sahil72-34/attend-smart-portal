@@ -1,0 +1,279 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const express = require('express');
+const { get, all, run, insert } = require('../db');
+const { authenticate, requireRole } = require('../middleware/auth');
+const { addSseClient, getNotificationsForUser } = require('../services/notifier');
+const { logAudit } = require('../services/audit');
+const { getClientIp } = require('../utils/network');
+const { validateTimeZone } = require('../utils/time');
+
+const router = express.Router();
+
+// ==================== SETTINGS ====================
+router.get('/settings', authenticate, async (req, res) => {
+  try {
+    const settings = await get('SELECT * FROM office_settings WHERE id = 1');
+    const clientIp = getClientIp(req);
+    let parsedIps = [];
+    try {
+      parsedIps = JSON.parse(settings.authorized_ips || '[]');
+    } catch {
+      parsedIps = [];
+    }
+    res.json({
+      settings: {
+        ...settings,
+        authorized_ips_list: parsedIps,
+        enforce_office_network: Boolean(Number(settings.enforce_office_network)),
+        email_enabled: Boolean(Number(settings.email_enabled)),
+        whatsapp_enabled: Boolean(Number(settings.whatsapp_enabled))
+      },
+      your_ip: clientIp
+    });
+  } catch (err) {
+    console.error('[Get Settings Error]', err);
+    res.status(500).json({ error: 'Failed to load settings.' });
+  }
+});
+
+router.put('/settings', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const current = await get('SELECT * FROM office_settings WHERE id = 1');
+    const companyName = String(req.body.company_name ?? current.company_name).trim() || 'AttendX Technologies';
+    const officeStart = String(req.body.office_start_time ?? current.office_start_time).trim();
+    const officeEnd = String(req.body.office_end_time ?? current.office_end_time).trim();
+    const graceMin = Math.max(0, Math.min(180, parseInt(req.body.grace_period_minutes ?? current.grace_period_minutes, 10) || 0));
+    const timezone = validateTimeZone(String(req.body.timezone ?? current.timezone).trim());
+    const wifiLabel = String(req.body.office_wifi_label ?? current.office_wifi_label).trim();
+    const enforceNet = req.body.enforce_office_network !== undefined
+      ? (req.body.enforce_office_network ? 1 : 0)
+      : current.enforce_office_network;
+
+    let ipsList = [];
+    if (Array.isArray(req.body.authorized_ips_list)) {
+      ipsList = req.body.authorized_ips_list.map((s) => String(s).trim()).filter(Boolean);
+    } else if (typeof req.body.authorized_ips === 'string') {
+      ipsList = req.body.authorized_ips.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+    } else {
+      try {
+        ipsList = JSON.parse(current.authorized_ips || '[]');
+      } catch {
+        ipsList = [];
+      }
+    }
+
+    const currencySymbol = String(req.body.currency_symbol ?? current.currency_symbol).trim() || '₹';
+    const latePen = Math.max(0, Number(req.body.late_penalty_amount ?? current.late_penalty_amount));
+    const helmetPen = Math.max(0, Number(req.body.helmet_penalty_amount ?? current.helmet_penalty_amount));
+    const seatbeltPen = Math.max(0, Number(req.body.seatbelt_penalty_amount ?? current.seatbelt_penalty_amount));
+    const repeatThreshold = Math.max(1, parseInt(req.body.repeat_violation_threshold ?? current.repeat_violation_threshold, 10) || 3);
+    const emailEnabled = req.body.email_enabled !== undefined ? (req.body.email_enabled ? 1 : 0) : current.email_enabled;
+    const whatsappEnabled = req.body.whatsapp_enabled !== undefined ? (req.body.whatsapp_enabled ? 1 : 0) : current.whatsapp_enabled;
+    const webhookUrl = String(req.body.webhook_url ?? current.webhook_url).trim();
+    const nowIso = new Date().toISOString();
+
+    await run(
+      `UPDATE office_settings SET
+        company_name = ?, office_start_time = ?, office_end_time = ?, grace_period_minutes = ?,
+        timezone = ?, office_wifi_label = ?, authorized_ips = ?, enforce_office_network = ?,
+        currency_symbol = ?, late_penalty_amount = ?, helmet_penalty_amount = ?, seatbelt_penalty_amount = ?,
+        repeat_violation_threshold = ?, email_enabled = ?, whatsapp_enabled = ?, webhook_url = ?, updated_at = ?
+       WHERE id = 1`,
+      [
+        companyName, officeStart, officeEnd, graceMin, timezone, wifiLabel,
+        JSON.stringify(ipsList), enforceNet, currencySymbol, latePen, helmetPen, seatbeltPen,
+        repeatThreshold, emailEnabled, whatsappEnabled, webhookUrl, nowIso
+      ]
+    );
+
+    await logAudit({
+      req,
+      action: 'SETTINGS_UPDATED',
+      entityType: 'office_settings',
+      entityId: 1,
+      details: `Updated office settings (${officeStart}-${officeEnd}, grace ${graceMin}m, enforceNet=${enforceNet})`
+    });
+
+    const updated = await get('SELECT * FROM office_settings WHERE id = 1');
+    res.json({
+      settings: {
+        ...updated,
+        authorized_ips_list: ipsList,
+        enforce_office_network: Boolean(Number(updated.enforce_office_network)),
+        email_enabled: Boolean(Number(updated.email_enabled)),
+        whatsapp_enabled: Boolean(Number(updated.whatsapp_enabled))
+      }
+    });
+  } catch (err) {
+    console.error('[Update Settings Error]', err);
+    res.status(500).json({ error: 'Failed to update settings.' });
+  }
+});
+
+// ==================== NOTIFICATIONS ====================
+router.get('/notifications', authenticate, async (req, res) => {
+  try {
+    const items = await getNotificationsForUser(req.user, req.query.limit || 60);
+    const unreadCount = items.filter((n) => Number(n.is_read) === 0).length;
+    res.json({ notifications: items, unreadCount });
+  } catch (err) {
+    console.error('[Get Notifications Error]', err);
+    res.status(500).json({ error: 'Failed to load notifications.' });
+  }
+});
+
+router.get('/notifications/stream', authenticate, (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    Connection: 'keep-alive'
+  });
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+  const remove = addSseClient(res, req.user);
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': keepalive\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      remove();
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    remove();
+  });
+});
+
+router.post('/notifications/read-all', authenticate, async (req, res) => {
+  try {
+    if (req.user.role === 'admin' || req.user.role === 'super_admin') {
+      await run(`UPDATE notifications SET is_read = 1 WHERE target_role IN ('admin', 'super_admin') OR user_id = ?`, [req.user.id]);
+    } else if (req.user.role === 'employee') {
+      await run(`UPDATE notifications SET is_read = 1 WHERE user_id = ? OR employee_code = ?`, [req.user.id, req.user.employee_code || '__none__']);
+    } else {
+      await run(`UPDATE notifications SET is_read = 1 WHERE user_id = ? OR target_role = 'guard'`, [req.user.id]);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[Read All Notifications Error]', err);
+    res.status(500).json({ error: 'Failed to mark notifications read.' });
+  }
+});
+
+router.patch('/notifications/:id/read', authenticate, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    await run('UPDATE notifications SET is_read = 1 WHERE id = ?', [id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[Read Notification Error]', err);
+    res.status(500).json({ error: 'Failed to update notification.' });
+  }
+});
+
+// ==================== AUDIT LOGS & BACKUPS ====================
+router.get('/audit-logs', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const rows = await all('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200');
+    res.json({ logs: rows });
+  } catch (err) {
+    console.error('[Audit Logs Error]', err);
+    res.status(500).json({ error: 'Failed to load audit logs.' });
+  }
+});
+
+async function createDatabaseBackup(actorUsername = 'system') {
+  const backupDir = process.env.BACKUP_DIR || path.join(__dirname, '..', 'backups');
+  if (!fs.existsSync(backupDir)) {
+    fs.mkdirSync(backupDir, { recursive: true });
+  }
+
+  const snapshot = {
+    exported_at: new Date().toISOString(),
+    exported_by: actorUsername,
+    employees: await all('SELECT * FROM employees'),
+    users: await all('SELECT id, username, email, role, full_name, employee_code, is_active, created_at FROM users'),
+    office_settings: await all('SELECT * FROM office_settings'),
+    attendance: await all('SELECT * FROM attendance'),
+    vehicles: await all('SELECT * FROM vehicles'),
+    safety_verifications: await all('SELECT id, employee_code, vehicle_id, vehicle_number, vehicle_type, check_type, compliant, status_label, verification_date, verification_time, guard_user_id, guard_name, remarks, created_at FROM safety_verifications'),
+    penalties: await all('SELECT * FROM penalties'),
+    notifications: await all('SELECT * FROM notifications ORDER BY id DESC LIMIT 500')
+  };
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const filename = `attendx-backup-${stamp}.json`;
+  const filePath = path.join(backupDir, filename);
+  const content = JSON.stringify(snapshot, null, 2);
+  fs.writeFileSync(filePath, content, 'utf8');
+
+  const summary = `emp:${snapshot.employees.length}, att:${snapshot.attendance.length}, safety:${snapshot.safety_verifications.length}, pen:${snapshot.penalties.length}`;
+  await insert(
+    `INSERT INTO backups (filename, created_by, size_bytes, record_summary) VALUES (?, ?, ?, ?)`,
+    [filename, actorUsername, Buffer.byteLength(content, 'utf8'), summary]
+  );
+
+  return { filename, size_bytes: Buffer.byteLength(content, 'utf8'), record_summary: summary, snapshot };
+}
+
+router.get('/backups', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const rows = await all('SELECT * FROM backups ORDER BY id DESC LIMIT 50');
+    res.json({ backups: rows });
+  } catch (err) {
+    console.error('[List Backups Error]', err);
+    res.status(500).json({ error: 'Failed to load backups.' });
+  }
+});
+
+router.post('/backups', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const backup = await createDatabaseBackup(req.user.username);
+    await logAudit({
+      req,
+      action: 'BACKUP_CREATED',
+      entityType: 'backup',
+      entityId: backup.filename,
+      details: backup.record_summary
+    });
+    res.status(201).json({
+      backup: {
+        filename: backup.filename,
+        size_bytes: backup.size_bytes,
+        record_summary: backup.record_summary
+      }
+    });
+  } catch (err) {
+    console.error('[Create Backup Error]', err);
+    res.status(500).json({ error: 'Failed to create backup.' });
+  }
+});
+
+router.get('/backups/:filename/download', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const safeName = path.basename(req.params.filename);
+    if (!/^attendx-backup-[\w-]+\.json$/.test(safeName)) {
+      return res.status(400).json({ error: 'Invalid backup filename.' });
+    }
+    const backupDir = process.env.BACKUP_DIR || path.join(__dirname, '..', 'backups');
+    const filePath = path.join(backupDir, safeName);
+    if (!fs.existsSync(filePath)) {
+      // On ephemeral serverless filesystems, generate a live JSON export on the fly
+      const live = await createDatabaseBackup(req.user.username);
+      res.setHeader('Content-Disposition', `attachment; filename="${live.filename}"`);
+      res.setHeader('Content-Type', 'application/json');
+      return res.send(JSON.stringify(live.snapshot, null, 2));
+    }
+    return res.download(filePath, safeName);
+  } catch (err) {
+    console.error('[Download Backup Error]', err);
+    res.status(500).json({ error: 'Failed to download backup.' });
+  }
+});
+
+module.exports = {
+  router,
+  createDatabaseBackup
+};

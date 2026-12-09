@@ -1,0 +1,137 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const USE_POSTGRES = Boolean(process.env.DATABASE_URL);
+let sqliteDb = null;
+let pgPool = null;
+
+function toPgPlaceholders(sql) {
+  let index = 0;
+  let inSingleQuote = false;
+  let result = '';
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'" && sql[i - 1] !== '\\') {
+      inSingleQuote = !inSingleQuote;
+      result += ch;
+    } else if (ch === '?' && !inSingleQuote) {
+      index += 1;
+      result += `$${index}`;
+    } else {
+      result += ch;
+    }
+  }
+  return result;
+}
+
+function getDbDriver() {
+  return USE_POSTGRES ? 'postgres' : 'sqlite';
+}
+
+function initConnection() {
+  if (USE_POSTGRES) {
+    if (!pgPool) {
+      const { Pool } = require('pg');
+      pgPool = new Pool({
+        connectionString: process.env.DATABASE_URL,
+        ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+        max: 15,
+        idleTimeoutMillis: 30000
+      });
+    }
+    return { driver: 'postgres', pool: pgPool };
+  }
+
+  if (!sqliteDb) {
+    const { DatabaseSync } = require('node:sqlite');
+    const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    const dbPath = path.join(dataDir, 'attendx.db');
+    sqliteDb = new DatabaseSync(dbPath);
+    sqliteDb.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  }
+  return { driver: 'sqlite', db: sqliteDb };
+}
+
+async function exec(sql) {
+  const conn = initConnection();
+  if (conn.driver === 'postgres') {
+    await conn.pool.query(sql);
+    return;
+  }
+  conn.db.exec(sql);
+}
+
+async function get(sql, params = []) {
+  const conn = initConnection();
+  if (conn.driver === 'postgres') {
+    const res = await conn.pool.query(toPgPlaceholders(sql), params);
+    return res.rows[0] || null;
+  }
+  const row = conn.db.prepare(sql).get(...params);
+  return row || null;
+}
+
+async function all(sql, params = []) {
+  const conn = initConnection();
+  if (conn.driver === 'postgres') {
+    const res = await conn.pool.query(toPgPlaceholders(sql), params);
+    return res.rows;
+  }
+  return conn.db.prepare(sql).all(...params);
+}
+
+async function run(sql, params = []) {
+  const conn = initConnection();
+  if (conn.driver === 'postgres') {
+    const res = await conn.pool.query(toPgPlaceholders(sql), params);
+    return { changes: res.rowCount || 0, lastInsertRowid: res.rows[0]?.id ?? null };
+  }
+  const info = conn.db.prepare(sql).run(...params);
+  return {
+    changes: info.changes,
+    lastInsertRowid: Number(info.lastInsertRowid || 0)
+  };
+}
+
+async function insert(sql, params = []) {
+  const conn = initConnection();
+  if (conn.driver === 'postgres') {
+    const hasReturning = /\bRETURNING\b/i.test(sql);
+    const finalSql = hasReturning ? sql : `${sql.trim().replace(/;$/, '')} RETURNING id`;
+    const res = await conn.pool.query(toPgPlaceholders(finalSql), params);
+    return {
+      changes: res.rowCount || 0,
+      id: res.rows[0]?.id ?? null
+    };
+  }
+  const info = conn.db.prepare(sql).run(...params);
+  return {
+    changes: info.changes,
+    id: Number(info.lastInsertRowid || 0)
+  };
+}
+
+async function closeDb() {
+  if (pgPool) {
+    await pgPool.end();
+    pgPool = null;
+  }
+  if (sqliteDb) {
+    sqliteDb.close();
+    sqliteDb = null;
+  }
+}
+
+module.exports = {
+  getDbDriver,
+  initConnection,
+  exec,
+  get,
+  all,
+  run,
+  insert,
+  closeDb
+};

@@ -1,0 +1,1559 @@
+/* ==================== STATE & HELPERS ==================== */
+const state = {
+  user: null,
+  employee: null,
+  network: null,
+  officeSettings: null,
+  currency: '₹',
+  activeTab: 'dashboardTab',
+  selectedDate: new Date().toISOString().split('T')[0],
+  attendanceData: null,
+  safetyDashboard: null,
+  safetyVerifications: [],
+  vehicles: [],
+  penalties: [],
+  employees: [],
+  users: [],
+  notifications: [],
+  reportData: null,
+  photoEvidenceBase64: null,
+  eventSource: null,
+  charts: { trend: null, safety: null },
+  deferredInstallPrompt: null
+};
+
+const TAB_META = {
+  dashboardTab: { title: 'Dashboard Overview', sub: 'Real-time workforce attendance and safety operations' },
+  markTab: { title: 'Smart Attendance', sub: 'Network-verified check-in/out, shift timings & daily register' },
+  safetyTab: { title: 'Vehicle & Safety Management', sub: 'Gate helmet & seat belt verification, vehicle registry & compliance' },
+  penaltiesTab: { title: 'Penalty Management', sub: 'Review late arrivals and safety violations before payroll approval' },
+  membersTab: { title: 'Employees & Users', sub: 'Manage workforce profiles, roles, and portal logins' },
+  reportTab: { title: 'Reports & Analytics', sub: 'Daily, weekly & monthly attendance and safety exports (Excel / PDF / Print)' },
+  settingsTab: { title: 'Settings, Audit & Backups', sub: 'Office timings, authorized Wi-Fi IPs, penalty rules & database backups' }
+};
+
+function esc(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showToast(msg, duration = 3000) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => t.classList.remove('show'), duration);
+}
+
+async function api(url, options = {}) {
+  const opts = {
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options
+  };
+  if (opts.body && typeof opts.body !== 'string') {
+    opts.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && state.user) {
+      handleForceLogout();
+    }
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+/* ==================== THEME & PWA ==================== */
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('attendx_theme', theme);
+  const iconClass = theme === 'light' ? 'fa-solid fa-moon' : 'fa-solid fa-sun';
+  const btn1 = document.getElementById('themeToggleBtn');
+  const btn2 = document.getElementById('themeToggleLogin');
+  if (btn1) btn1.innerHTML = `<i class="${iconClass}"></i>`;
+  if (btn2) btn2.innerHTML = `<i class="${iconClass}"></i>`;
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+  if (state.user && state.activeTab === 'dashboardTab') {
+    renderCharts();
+  }
+}
+
+applyTheme(localStorage.getItem('attendx_theme') || 'dark');
+document.getElementById('themeToggleBtn').addEventListener('click', toggleTheme);
+document.getElementById('themeToggleLogin').addEventListener('click', toggleTheme);
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  state.deferredInstallPrompt = e;
+  document.getElementById('installPwaBtn')?.classList.remove('hidden');
+  document.getElementById('installPwaBtnLogin')?.classList.remove('hidden');
+});
+
+async function promptInstallPwa() {
+  if (!state.deferredInstallPrompt) return;
+  state.deferredInstallPrompt.prompt();
+  await state.deferredInstallPrompt.userChoice;
+  state.deferredInstallPrompt = null;
+  document.getElementById('installPwaBtn')?.classList.add('hidden');
+  document.getElementById('installPwaBtnLogin')?.classList.add('hidden');
+}
+document.getElementById('installPwaBtn').addEventListener('click', promptInstallPwa);
+document.getElementById('installPwaBtnLogin').addEventListener('click', promptInstallPwa);
+
+/* ==================== LIVE CLOCK ==================== */
+function startClock() {
+  const update = () => {
+    const el = document.getElementById('liveClock');
+    if (el) el.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
+  update();
+  setInterval(update, 1000);
+}
+startClock();
+
+/* ==================== AUTHENTICATION ==================== */
+document.getElementById('togglePasswordBtn').addEventListener('click', () => {
+  const inp = document.getElementById('loginPassword');
+  const isPass = inp.type === 'password';
+  inp.type = isPass ? 'text' : 'password';
+  document.getElementById('togglePasswordBtn').innerHTML = isPass
+    ? '<i class="fa-regular fa-eye-slash"></i>'
+    : '<i class="fa-regular fa-eye"></i>';
+});
+
+document.querySelectorAll('.demo-role-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.getElementById('loginUsername').value = btn.dataset.user;
+    document.getElementById('loginPassword').value = btn.dataset.pass;
+    document.getElementById('loginForm').requestSubmit();
+  });
+});
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errBox = document.getElementById('loginError');
+  const btn = document.getElementById('loginSubmitBtn');
+  errBox.classList.add('hidden');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Signing in...';
+
+  try {
+    await api('/api/auth/login', {
+      method: 'POST',
+      body: {
+        username: document.getElementById('loginUsername').value.trim(),
+        password: document.getElementById('loginPassword').value
+      }
+    });
+    await bootstrapSession();
+    showToast('Welcome to AttendX Pro!');
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-right-to-bracket"></i> Sign In';
+  }
+});
+
+function handleForceLogout() {
+  state.user = null;
+  if (state.eventSource) {
+    state.eventSource.close();
+    state.eventSource = null;
+  }
+  document.getElementById('appShell').classList.add('hidden');
+  document.getElementById('loginView').classList.remove('hidden');
+}
+
+document.getElementById('logoutBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/auth/logout', { method: 'POST' });
+  } catch {}
+  handleForceLogout();
+  showToast('Signed out safely');
+});
+
+/* ==================== SESSION BOOTSTRAP & NAVIGATION ==================== */
+async function bootstrapSession() {
+  try {
+    const me = await api('/api/auth/me');
+    state.user = me.user;
+    state.employee = me.employee;
+    state.network = me.network;
+    state.officeSettings = me.office_settings;
+    state.currency = me.office_settings?.currency_symbol || '₹';
+
+    if (me.server_time?.dateStr) {
+      state.selectedDate = me.server_time.dateStr;
+      document.getElementById('attendanceDate').value = state.selectedDate;
+    }
+
+    document.getElementById('loginView').classList.add('hidden');
+    document.getElementById('appShell').classList.remove('hidden');
+
+    configureRoleUI();
+    updateNetworkPill();
+    connectNotificationStream();
+    await refreshNotifications();
+    switchTab('dashboardTab');
+  } catch {
+    handleForceLogout();
+  }
+}
+
+function configureRoleUI() {
+  const u = state.user;
+  document.getElementById('brandCompanyName').textContent = state.officeSettings?.company_name || 'AttendX';
+  document.getElementById('brandRoleSubtitle').textContent = u.role_label || u.role;
+  document.getElementById('sidebarUserName').textContent = u.full_name;
+  document.getElementById('sidebarUserRole').textContent = u.role_label || u.role;
+  document.getElementById('sidebarAvatar').textContent = (u.full_name || 'U')[0].toUpperCase();
+
+  // Filter nav items by role
+  document.querySelectorAll('#sidebarNav .nav-btn').forEach((btn) => {
+    const roles = (btn.dataset.roles || '').split(',');
+    btn.classList.toggle('hidden', !roles.includes(u.role));
+  });
+
+  // Role-specific sections visibility
+  const isAdmin = u.role === 'admin' || u.role === 'super_admin';
+  const isEmployee = u.role === 'employee';
+  const isGuard = u.role === 'guard';
+
+  document.getElementById('employeeQuickCard').classList.toggle('hidden', !isEmployee);
+  document.getElementById('guardQuickCard').classList.toggle('hidden', !isGuard);
+
+  document.getElementById('adminAttendanceStats').classList.toggle('hidden', !isAdmin);
+  document.getElementById('adminRegisterCard').classList.toggle('hidden', !isAdmin);
+  document.getElementById('employeeHistoryCard').classList.toggle('hidden', !isEmployee);
+  document.getElementById('selfAttendancePanel').classList.toggle('hidden', isGuard);
+
+  document.getElementById('guardVerifyCard').classList.toggle('hidden', isEmployee);
+  document.getElementById('adminManualPenaltyCard').classList.toggle('hidden', !isAdmin);
+
+  // Check for legacy localStorage data (Admin only)
+  const hasLegacy = Boolean(localStorage.getItem('att_members') || localStorage.getItem('att_records'));
+  document.getElementById('legacyMigrateBtn').classList.toggle('hidden', !(isAdmin && hasLegacy));
+}
+
+function updateNetworkPill() {
+  const pill = document.getElementById('networkBadge');
+  const txt = document.getElementById('networkBadgeText');
+  if (!state.network) return;
+  if (state.network.isAuthorizedNetwork) {
+    pill.className = 'net-pill ok';
+    txt.textContent = `Office Wi-Fi Verified (${state.network.clientIp})`;
+  } else {
+    pill.className = 'net-pill warn';
+    txt.textContent = `External IP (${state.network.clientIp})`;
+  }
+}
+
+function switchTab(tabId) {
+  state.activeTab = tabId;
+  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.tab-section').forEach((s) => s.classList.toggle('active', s.id === tabId));
+
+  const meta = TAB_META[tabId] || { title: 'AttendX Pro', sub: '' };
+  document.getElementById('headerTitle').textContent = meta.title;
+  document.getElementById('headerSub').textContent = meta.sub;
+
+  // Close mobile sidebar
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebarBackdrop').classList.remove('open');
+
+  loadActiveTabData();
+}
+
+document.querySelectorAll('#sidebarNav .nav-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+document.getElementById('openSidebarBtn').addEventListener('click', () => {
+  document.getElementById('sidebar').classList.add('open');
+  document.getElementById('sidebarBackdrop').classList.add('open');
+});
+const closeSidebar = () => {
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebarBackdrop').classList.remove('open');
+};
+document.getElementById('closeSidebarBtn').addEventListener('click', closeSidebar);
+document.getElementById('sidebarBackdrop').addEventListener('click', closeSidebar);
+
+document.getElementById('attendanceDate').addEventListener('change', (e) => {
+  state.selectedDate = e.target.value;
+  loadActiveTabData();
+});
+
+async function loadActiveTabData() {
+  if (!state.user) return;
+  try {
+    if (state.activeTab === 'dashboardTab') await loadDashboard();
+    else if (state.activeTab === 'markTab') await loadAttendanceTab();
+    else if (state.activeTab === 'safetyTab') await loadSafetyTab();
+    else if (state.activeTab === 'penaltiesTab') await loadPenaltiesTab();
+    else if (state.activeTab === 'membersTab') await loadMembersAndUsersTab();
+    else if (state.activeTab === 'reportTab') await initReportsTab();
+    else if (state.activeTab === 'settingsTab') await loadSettingsTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+/* ==================== OVERVIEW DASHBOARD ==================== */
+async function loadDashboard() {
+  const role = state.user.role;
+  const [safeDash, netRes] = await Promise.all([
+    api('/api/safety/dashboard'),
+    api('/api/attendance/network-status')
+  ]);
+  state.safetyDashboard = safeDash.kpis;
+  state.network = netRes.network;
+  updateNetworkPill();
+
+  let attSummary = null;
+  if (role !== 'guard') {
+    attSummary = await api(`/api/attendance/summary?date=${encodeURIComponent(state.selectedDate)}`);
+    state.attendanceData = attSummary;
+  }
+
+  const kpiWrap = document.getElementById('overviewKpis');
+  if (role === 'admin' || role === 'super_admin') {
+    const k = attSummary.kpis;
+    const sk = safeDash.kpis;
+    kpiWrap.innerHTML = `
+      <div class="stat-card blue"><div class="stat-icon"><i class="fa-solid fa-users"></i></div><div><span>Total Workforce</span><h3>${k.totalMembers}</h3></div></div>
+      <div class="stat-card green"><div class="stat-icon"><i class="fa-solid fa-circle-check"></i></div><div><span>Present (${esc(state.selectedDate)})</span><h3>${k.presentToday}</h3></div></div>
+      <div class="stat-card amber"><div class="stat-icon"><i class="fa-solid fa-clock"></i></div><div><span>Late Today</span><h3>${k.lateToday}</h3></div></div>
+      <div class="stat-card red"><div class="stat-icon"><i class="fa-solid fa-triangle-exclamation"></i></div><div><span>Safety Violations</span><h3>${sk.totalViolations}</h3></div></div>
+    `;
+  } else if (role === 'employee') {
+    const k = attSummary.kpis;
+    const sk = safeDash.kpis;
+    kpiWrap.innerHTML = `
+      <div class="stat-card green"><div class="stat-icon"><i class="fa-solid fa-percent"></i></div><div><span>My Attendance %</span><h3>${k.attendancePct}%</h3></div></div>
+      <div class="stat-card blue"><div class="stat-icon"><i class="fa-solid fa-business-time"></i></div><div><span>Total Hours Logged</span><h3>${k.totalWorkingHours}h</h3></div></div>
+      <div class="stat-card amber"><div class="stat-icon"><i class="fa-solid fa-clock"></i></div><div><span>Late Days</span><h3>${k.late}</h3></div></div>
+      <div class="stat-card red"><div class="stat-icon"><i class="fa-solid fa-helmet-safety"></i></div><div><span>My Safety Violations</span><h3>${sk.totalViolations}</h3></div></div>
+    `;
+    renderEmployeeQuickCard(attSummary.todayRecord);
+  } else if (role === 'guard') {
+    const sk = safeDash.kpis;
+    kpiWrap.innerHTML = `
+      <div class="stat-card blue"><div class="stat-icon"><i class="fa-solid fa-car"></i></div><div><span>Registered Vehicles</span><h3>${sk.totalVehicles}</h3></div></div>
+      <div class="stat-card green"><div class="stat-icon"><i class="fa-solid fa-helmet-safety"></i></div><div><span>Helmet Verified</span><h3>${sk.helmetVerified}</h3></div></div>
+      <div class="stat-card purple"><div class="stat-icon"><i class="fa-solid fa-shield-halved"></i></div><div><span>Seat Belt Verified</span><h3>${sk.seatbeltVerified}</h3></div></div>
+      <div class="stat-card red"><div class="stat-icon"><i class="fa-solid fa-triangle-exclamation"></i></div><div><span>Total Violations Logged</span><h3>${sk.totalViolations}</h3></div></div>
+    `;
+  }
+
+  renderCharts();
+  renderRecentDashboardFeed();
+}
+
+function renderEmployeeQuickCard(todayRec) {
+  document.getElementById('empWelcomeTitle').textContent = `Welcome, ${state.user.full_name} (ID: ${state.user.employee_code || '-'})`;
+  const st = state.officeSettings;
+  document.getElementById('empShiftInfo').textContent = st
+    ? `Office Timing: ${st.office_start_time} - ${st.office_end_time} • Grace Period: ${st.grace_period_minutes} mins • Network: ${st.office_wifi_label}`
+    : '';
+
+  const line = document.getElementById('empTodayStatusLine');
+  const inBtn = document.getElementById('overviewCheckInBtn');
+  const outBtn = document.getElementById('overviewCheckOutBtn');
+
+  if (!todayRec || !todayRec.check_in_time) {
+    line.innerHTML = `<span class="badge badge-muted">Not Checked In Today</span>`;
+    inBtn.disabled = false;
+    outBtn.disabled = true;
+  } else if (!todayRec.check_out_time) {
+    const statusLabel = todayRec.status === 'L' ? `Late (+${todayRec.late_minutes}m)` : 'Present';
+    line.innerHTML = `
+      <span class="badge ${todayRec.status === 'L' ? 'badge-amber' : 'badge-green'}">${statusLabel}</span>
+      <span class="badge badge-blue">Checked In: ${esc(todayRec.check_in_hhmm)}</span>
+    `;
+    inBtn.disabled = true;
+    outBtn.disabled = false;
+  } else {
+    line.innerHTML = `
+      <span class="badge badge-green">Shift Complete</span>
+      <span class="badge badge-blue">In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
+      <span class="badge badge-amber">Worked: ${todayRec.working_hours} hrs</span>
+    `;
+    inBtn.disabled = true;
+    outBtn.disabled = true;
+  }
+}
+
+document.getElementById('goToGuardTerminalBtn').addEventListener('click', () => switchTab('safetyTab'));
+document.getElementById('viewAllNotifsFromDash').addEventListener('click', openNotifDrawer);
+
+function renderCharts() {
+  if (typeof Chart === 'undefined') return;
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  const tickColor = isLight ? '#475569' : '#94a3b8';
+  const gridColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.06)';
+
+  // Attendance trend chart
+  const trendCanvas = document.getElementById('attendanceTrendChart');
+  if (state.charts.trend) state.charts.trend.destroy();
+
+  const trend = state.attendanceData?.trend || [];
+  if (trend.length > 0) {
+    state.charts.trend = new Chart(trendCanvas, {
+      type: 'bar',
+      data: {
+        labels: trend.map((d) => d.date.slice(5)),
+        datasets: [
+          { label: 'Present', data: trend.map((d) => d.present), backgroundColor: '#10b981', borderRadius: 6 },
+          { label: 'Late', data: trend.map((d) => d.late), backgroundColor: '#f59e0b', borderRadius: 6 },
+          { label: 'Absent', data: trend.map((d) => d.absent), backgroundColor: '#ef4444', borderRadius: 6 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: tickColor } } },
+        scales: {
+          x: { ticks: { color: tickColor }, grid: { color: gridColor } },
+          y: { beginAtZero: true, ticks: { color: tickColor, stepSize: 1 }, grid: { color: gridColor } }
+        }
+      }
+    });
+  } else if (state.attendanceData?.history) {
+    const hist = [...state.attendanceData.history].slice(0, 7).reverse();
+    state.charts.trend = new Chart(trendCanvas, {
+      type: 'line',
+      data: {
+        labels: hist.map((h) => h.date.slice(5)),
+        datasets: [{
+          label: 'Working Hours',
+          data: hist.map((h) => Number(h.working_hours || 0)),
+          borderColor: '#3b82f6',
+          backgroundColor: 'rgba(59,130,246,0.18)',
+          fill: true,
+          tension: 0.35
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: tickColor } } },
+        scales: {
+          x: { ticks: { color: tickColor }, grid: { color: gridColor } },
+          y: { beginAtZero: true, ticks: { color: tickColor }, grid: { color: gridColor } }
+        }
+      }
+    });
+  } else {
+    state.charts.trend = new Chart(trendCanvas, {
+      type: 'bar',
+      data: {
+        labels: ['Bikes', 'Cars', 'Other'],
+        datasets: [{
+          label: 'Registered Vehicles',
+          data: [
+            state.safetyDashboard?.totalBikes || 0,
+            state.safetyDashboard?.totalCars || 0,
+            state.safetyDashboard?.totalOthers || 0
+          ],
+          backgroundColor: ['#3b82f6', '#10b981', '#8b5cf6'],
+          borderRadius: 8
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: tickColor } } },
+        scales: {
+          x: { ticks: { color: tickColor }, grid: { color: gridColor } },
+          y: { beginAtZero: true, ticks: { color: tickColor, stepSize: 1 }, grid: { color: gridColor } }
+        }
+      }
+    });
+  }
+
+  // Safety doughnut chart
+  const safetyCanvas = document.getElementById('safetyComplianceChart');
+  if (state.charts.safety) state.charts.safety.destroy();
+  const sk = state.safetyDashboard || {};
+  state.charts.safety = new Chart(safetyCanvas, {
+    type: 'doughnut',
+    data: {
+      labels: ['Helmet Worn', 'Helmet Violation', 'Seat Belt Worn', 'Seat Belt Violation'],
+      datasets: [{
+        data: [
+          sk.helmetVerified || 0,
+          sk.helmetNotVerified || 0,
+          sk.seatbeltVerified || 0,
+          sk.seatbeltNotVerified || 0
+        ],
+        backgroundColor: ['#10b981', '#ef4444', '#3b82f6', '#f59e0b'],
+        borderWidth: 0
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { color: tickColor } } }
+    }
+  });
+}
+
+function renderRecentDashboardFeed() {
+  const feed = document.getElementById('dashboardRecentFeed');
+  const items = state.notifications.slice(0, 6);
+  if (!items.length) {
+    feed.innerHTML = `<p class="muted-sm">No recent notifications yet. Check-ins and safety verifications will appear here in real time.</p>`;
+    return;
+  }
+  feed.innerHTML = items.map((n) => `
+    <div class="feed-item">
+      <div>
+        <strong>${esc(n.title)}</strong>
+        <p>${esc(n.message)}</p>
+      </div>
+      <span class="badge ${n.severity === 'danger' ? 'badge-red' : n.severity === 'warning' ? 'badge-amber' : n.severity === 'success' ? 'badge-green' : 'badge-blue'}">
+        ${esc(n.created_at.slice(0, 16).replace('T', ' '))}
+      </span>
+    </div>
+  `).join('');
+}
+
+/* ==================== SMART ATTENDANCE TAB ==================== */
+async function loadAttendanceTab() {
+  const [summary, netRes] = await Promise.all([
+    api(`/api/attendance/summary?date=${encodeURIComponent(state.selectedDate)}`),
+    api('/api/attendance/network-status')
+  ]);
+  state.attendanceData = summary;
+  state.network = netRes.network;
+  updateNetworkPill();
+
+  const netExplain = document.getElementById('attNetworkExplain');
+  if (netRes.network.allowed) {
+    netExplain.textContent = `Network Verified (${netRes.network.clientIp}) — Ready for Check-In / Check-Out on ${netRes.network.networkName}.`;
+  } else {
+    netExplain.textContent = `Blocked IP (${netRes.network.clientIp}) — Connect to authorized company Wi-Fi (${netRes.network.networkName}) to mark self attendance.`;
+  }
+
+  if (state.user.role === 'employee') {
+    renderSelfAttendanceTags(summary.todayRecord);
+    renderEmployeeHistoryTable(summary.history || []);
+  } else {
+    document.getElementById('selectedDateLabel').textContent = state.selectedDate;
+    document.getElementById('statTotal').textContent = summary.kpis.totalMembers;
+    document.getElementById('statPresent').textContent = summary.kpis.presentToday;
+    document.getElementById('statAbsent').textContent = summary.kpis.absentToday;
+    document.getElementById('statLate').textContent = summary.kpis.lateToday;
+    renderAdminAttendanceTable();
+
+    // If Admin also has an employee_code linked, show their status, else show admin note
+    const myRow = (summary.register || []).find((r) => r.emp_code === state.user.employee_code);
+    renderSelfAttendanceTags(myRow ? myRow.todayRecord : null, !state.user.employee_code);
+  }
+}
+
+function renderSelfAttendanceTags(todayRec, noLinkedEmp = false) {
+  const tags = document.getElementById('attSelfStatusTags');
+  const inBtn = document.getElementById('selfCheckInBtn');
+  const outBtn = document.getElementById('selfCheckOutBtn');
+
+  if (noLinkedEmp) {
+    tags.innerHTML = `<span class="badge badge-muted">Admin register mode active (use table below to manage staff attendance)</span>`;
+    inBtn.disabled = true;
+    outBtn.disabled = true;
+    return;
+  }
+
+  if (!todayRec || !todayRec.check_in_time) {
+    tags.innerHTML = `<span class="badge badge-muted">Awaiting Check-In Today</span>`;
+    inBtn.disabled = false;
+    outBtn.disabled = true;
+  } else if (!todayRec.check_out_time) {
+    tags.innerHTML = `
+      <span class="badge ${todayRec.status === 'L' ? 'badge-amber' : 'badge-green'}">${todayRec.status === 'L' ? 'Late' : 'Present'}</span>
+      <span class="badge badge-blue">Check-In: ${esc(todayRec.check_in_hhmm)}</span>
+    `;
+    inBtn.disabled = true;
+    outBtn.disabled = false;
+  } else {
+    tags.innerHTML = `
+      <span class="badge badge-green">Completed</span>
+      <span class="badge badge-blue">In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
+      <span class="badge badge-amber">Worked: ${todayRec.working_hours} hrs</span>
+    `;
+    inBtn.disabled = true;
+    outBtn.disabled = true;
+  }
+}
+
+function renderAdminAttendanceTable() {
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  const rows = (state.attendanceData?.register || []).filter((m) =>
+    !q ||
+    m.emp_code.toLowerCase().includes(q) ||
+    m.name.toLowerCase().includes(q) ||
+    m.department.toLowerCase().includes(q)
+  );
+
+  document.getElementById('attendanceTableBody').innerHTML = rows.map((m) => {
+    const rec = m.todayRecord || {};
+    const st = m.todayStatus || '';
+    const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
+    const times = rec.check_in_hhmm
+      ? `${esc(rec.check_in_hhmm)} → ${esc(rec.check_out_hhmm || 'Active')}`
+      : '<span class="muted-sm">Manual / Unmarked</span>';
+    return `
+      <tr>
+        <td><strong>${esc(m.emp_code)}</strong></td>
+        <td>${esc(m.name)}</td>
+        <td>${esc(m.department)}</td>
+        <td>${times}</td>
+        <td>${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
+        <td>
+          <div class="status-group">
+            <button class="st-btn ${st === 'P' ? 'active-P' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'P')">Present</button>
+            <button class="st-btn ${st === 'A' ? 'active-A' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'A')">Absent</button>
+            <button class="st-btn ${st === 'L' ? 'active-L' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'L')">Late</button>
+          </div>
+        </td>
+        <td><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderEmployeeHistoryTable(history) {
+  document.getElementById('employeeHistoryBody').innerHTML = history.length
+    ? history.map((h) => `
+      <tr>
+        <td><strong>${esc(h.date)}</strong></td>
+        <td><span class="badge ${h.status === 'P' ? 'badge-green' : h.status === 'L' ? 'badge-amber' : 'badge-red'}">${h.status === 'P' ? 'Present' : h.status === 'L' ? 'Late' : 'Absent'}</span></td>
+        <td>${esc(h.check_in_hhmm || '-')}</td>
+        <td>${esc(h.check_out_hhmm || '-')}</td>
+        <td>${h.working_hours ? `${h.working_hours} hrs` : '-'}</td>
+        <td>${h.late_minutes || 0}</td>
+        <td>${Number(h.network_verified) ? '<span class="badge badge-green">Verified</span>' : '<span class="badge badge-muted">Manual/Bypass</span>'}</td>
+      </tr>
+    `).join('')
+    : `<tr><td colspan="7" class="muted-sm">No attendance records found yet.</td></tr>`;
+}
+
+async function performCheckIn() {
+  try {
+    const res = await api('/api/attendance/check-in', { method: 'POST', body: {} });
+    showToast(`Checked in at ${res.record.check_in_hhmm} (${res.record.status === 'L' ? 'Late' : 'On Time'})`);
+    await refreshNotifications();
+    await loadActiveTabData();
+  } catch (err) {
+    showToast(err.message, 4500);
+  }
+}
+
+async function performCheckOut() {
+  try {
+    const res = await api('/api/attendance/check-out', { method: 'POST', body: {} });
+    showToast(`Checked out at ${res.record.check_out_hhmm}. Worked ${res.record.working_hours} hrs`);
+    await refreshNotifications();
+    await loadActiveTabData();
+  } catch (err) {
+    showToast(err.message, 4500);
+  }
+}
+
+document.getElementById('selfCheckInBtn').addEventListener('click', performCheckIn);
+document.getElementById('selfCheckOutBtn').addEventListener('click', performCheckOut);
+document.getElementById('overviewCheckInBtn').addEventListener('click', performCheckIn);
+document.getElementById('overviewCheckOutBtn').addEventListener('click', performCheckOut);
+document.getElementById('searchInput').addEventListener('input', renderAdminAttendanceTable);
+
+window.markStatus = async function (empCode, status) {
+  try {
+    await api('/api/attendance/manual', {
+      method: 'POST',
+      body: { action: 'single', employee_code: empCode, status, date: state.selectedDate }
+    });
+    await loadAttendanceTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+document.getElementById('markAllPresentBtn').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/attendance/manual', {
+      method: 'POST',
+      body: { action: 'mark_all_present', date: state.selectedDate }
+    });
+    showToast(res.message);
+    await loadAttendanceTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('finalizeAbsentBtn').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/attendance/manual', {
+      method: 'POST',
+      body: { action: 'finalize_absent', date: state.selectedDate }
+    });
+    showToast(res.message);
+    await loadAttendanceTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('resetTodayBtn').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/attendance/manual', {
+      method: 'POST',
+      body: { action: 'reset_date', date: state.selectedDate }
+    });
+    showToast(res.message);
+    await loadAttendanceTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('legacyMigrateBtn').addEventListener('click', async () => {
+  try {
+    const members = JSON.parse(localStorage.getItem('att_members') || '[]');
+    const records = JSON.parse(localStorage.getItem('att_records') || '{}');
+    const res = await api('/api/employees/migrate-local', {
+      method: 'POST',
+      body: { members, records }
+    });
+    showToast(`Imported ${res.importedMembers} employees & ${res.importedRecords} attendance rows!`);
+    await loadAttendanceTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+/* ==================== VEHICLE & SAFETY TAB ==================== */
+async function loadSafetyTab() {
+  const typeFilter = document.getElementById('svFilterType').value;
+  const statusFilter = document.getElementById('svFilterStatus').value;
+  const [dashRes, vehRes, histRes] = await Promise.all([
+    api('/api/safety/dashboard'),
+    api('/api/safety/vehicles'),
+    api(`/api/safety/verifications?check_type=${encodeURIComponent(typeFilter)}&compliant=${encodeURIComponent(statusFilter)}`)
+  ]);
+
+  const k = dashRes.kpis;
+  document.getElementById('safeTotalVehicles').textContent = k.totalVehicles;
+  document.getElementById('safeVehicleSplit').textContent = `${k.totalBikes} / ${k.totalCars} / ${k.totalOthers}`;
+  document.getElementById('safeHelmetStats').textContent = `${k.helmetVerified} / ${k.helmetNotVerified}`;
+  document.getElementById('safeSeatbeltStats').textContent = `${k.seatbeltVerified} / ${k.seatbeltNotVerified}`;
+
+  state.vehicles = vehRes.vehicles || [];
+  state.safetyVerifications = histRes.verifications || [];
+
+  renderVehiclesTable();
+  renderSafetyHistoryTable();
+  if (state.user.role !== 'employee') {
+    await runGuardLookup();
+  }
+}
+
+function renderVehiclesTable() {
+  const canDelete = state.user.role === 'admin' || state.user.role === 'super_admin';
+  document.getElementById('vehiclesTableBody').innerHTML = state.vehicles.length
+    ? state.vehicles.map((v) => `
+      <tr>
+        <td><strong>${esc(v.vehicle_number)}</strong></td>
+        <td><span class="badge badge-blue">${esc(v.vehicle_type.toUpperCase())}</span></td>
+        <td>${esc(v.model_name || '-')} ${v.color ? `(${esc(v.color)})` : ''}</td>
+        <td>${esc(v.employee_code)}</td>
+        <td>${esc(v.employee_name || '-')}</td>
+        <td>${esc(v.department || '-')}</td>
+        <td>${canDelete ? `<button class="btn-danger-sm" onclick="deleteVehicle(${v.id})"><i class="fa-solid fa-trash"></i></button>` : '-'}</td>
+      </tr>
+    `).join('')
+    : `<tr><td colspan="7" class="muted-sm">No vehicles registered yet.</td></tr>`;
+}
+
+function renderSafetyHistoryTable() {
+  document.getElementById('safetyHistoryBody').innerHTML = state.safetyVerifications.length
+    ? state.safetyVerifications.map((sv) => `
+      <tr>
+        <td>${esc(sv.verification_date)} <span class="muted-sm">${esc(sv.verification_time)}</span></td>
+        <td><strong>${esc(sv.employee_code)}</strong> ${esc(sv.employee_name || '')}</td>
+        <td>${esc(sv.vehicle_number)} <span class="muted-sm">(${esc(sv.vehicle_type)})</span></td>
+        <td>${esc(sv.check_type.toUpperCase())}</td>
+        <td><span class="badge ${Number(sv.compliant) ? 'badge-green' : 'badge-red'}">${esc(sv.status_label)}</span></td>
+        <td>${esc(sv.guard_name)}</td>
+        <td>${sv.photo_evidence ? `<button class="btn-outline-sm" onclick="viewPhotoModal(${sv.id})"><i class="fa-regular fa-image"></i> View</button>` : '<span class="muted-sm">None</span>'}</td>
+      </tr>
+    `).join('')
+    : `<tr><td colspan="7" class="muted-sm">No safety verifications recorded yet.</td></tr>`;
+}
+
+window.viewPhotoModal = function (svId) {
+  const sv = state.safetyVerifications.find((s) => s.id === svId);
+  if (!sv || !sv.photo_evidence) return;
+  openModal(`Safety Photo Evidence — ${sv.vehicle_number}`, `
+    <p class="muted-sm">${esc(sv.status_label)} • ${esc(sv.verification_date)} ${esc(sv.verification_time)} • Guard: ${esc(sv.guard_name)}</p>
+    <img src="${sv.photo_evidence}" alt="Evidence" style="width:100%;border-radius:12px;max-height:360px;object-fit:contain;background:#000;" />
+  `);
+};
+
+window.deleteVehicle = async function (id) {
+  try {
+    await api(`/api/safety/vehicles/${id}`, { method: 'DELETE' });
+    showToast('Vehicle removed');
+    await loadSafetyTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+document.getElementById('registerVehicleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/safety/vehicles', {
+      method: 'POST',
+      body: {
+        employee_code: document.getElementById('vehEmpCode').value.trim(),
+        vehicle_type: document.getElementById('vehType').value,
+        vehicle_number: document.getElementById('vehNumber').value.trim(),
+        model_name: document.getElementById('vehModel').value.trim(),
+        color: document.getElementById('vehColor').value.trim()
+      }
+    });
+    e.target.reset();
+    showToast('Vehicle registered successfully!');
+    await loadSafetyTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Guard search & auto-fill
+async function runGuardLookup() {
+  const q = document.getElementById('guardSearchInput').value.trim();
+  const res = await api(`/api/safety/lookup?q=${encodeURIComponent(q)}`);
+  const box = document.getElementById('guardLookupResults');
+  if (!res.results.length) {
+    box.innerHTML = `<p class="muted-sm">No matching employees or vehicles found.</p>`;
+    return;
+  }
+  box.innerHTML = res.results.map((emp) => `
+    <div class="lookup-item" onclick="selectForSafety('${esc(emp.emp_code)}', '${esc(emp.vehicles[0]?.vehicle_number || '')}', '${esc(emp.vehicles[0]?.vehicle_type || 'bike')}')">
+      <div class="lookup-item-head">
+        <strong>${esc(emp.name)} (ID: ${esc(emp.emp_code)})</strong>
+        <span class="badge badge-muted">${esc(emp.department)}</span>
+      </div>
+      <div class="lookup-veh-chips">
+        ${emp.vehicles.length
+          ? emp.vehicles.map((v) => `<span class="veh-chip" onclick="event.stopPropagation(); selectForSafety('${esc(emp.emp_code)}', '${esc(v.vehicle_number)}', '${esc(v.vehicle_type)}')">${esc(v.vehicle_type.toUpperCase())}: ${esc(v.vehicle_number)}</span>`).join('')
+          : `<span class="muted-sm">No registered vehicle</span>`}
+      </div>
+    </div>
+  `).join('');
+}
+
+window.selectForSafety = function (empCode, vehNum, vehType) {
+  document.getElementById('svEmpCode').value = empCode;
+  document.getElementById('svVehicleNumber').value = vehNum;
+  document.getElementById('svVehicleType').value = vehType || 'bike';
+  const checkSel = document.getElementById('svCheckType');
+  checkSel.value = vehType === 'car' ? 'seatbelt' : (vehType === 'bike' ? 'helmet' : 'general');
+  updateComplianceLabels();
+};
+
+function updateComplianceLabels() {
+  const type = document.getElementById('svCheckType').value;
+  const passEl = document.getElementById('svPassLabel');
+  const failEl = document.getElementById('svFailLabel');
+  if (type === 'helmet') {
+    passEl.textContent = 'Helmet Worn';
+    failEl.textContent = 'Helmet Not Worn';
+  } else if (type === 'seatbelt') {
+    passEl.textContent = 'Seat Belt Worn';
+    failEl.textContent = 'Seat Belt Not Worn';
+  } else {
+    passEl.textContent = 'Safety Compliant';
+    failEl.textContent = 'Safety Violation';
+  }
+}
+document.getElementById('svCheckType').addEventListener('change', updateComplianceLabels);
+document.getElementById('svVehicleType').addEventListener('change', (e) => {
+  const vt = e.target.value;
+  document.getElementById('svCheckType').value = vt === 'car' ? 'seatbelt' : (vt === 'bike' ? 'helmet' : 'general');
+  updateComplianceLabels();
+});
+document.getElementById('guardSearchInput').addEventListener('input', runGuardLookup);
+document.getElementById('svFilterType').addEventListener('change', loadSafetyTab);
+document.getElementById('svFilterStatus').addEventListener('change', loadSafetyTab);
+
+// Client-side image compression for optional photo evidence
+document.getElementById('svPhotoInput').addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxW = 720;
+      const scale = img.width > maxW ? maxW / img.width : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const compressed = canvas.toDataURL('image/jpeg', 0.72);
+      state.photoEvidenceBase64 = compressed;
+      document.getElementById('svPhotoPreview').src = compressed;
+      document.getElementById('svPhotoPreviewWrap').classList.remove('hidden');
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+document.getElementById('svClearPhotoBtn').addEventListener('click', () => {
+  state.photoEvidenceBase64 = null;
+  document.getElementById('svPhotoInput').value = '';
+  document.getElementById('svPhotoPreviewWrap').classList.add('hidden');
+});
+
+document.getElementById('safetyVerifyForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const compliant = document.querySelector('input[name="svCompliant"]:checked')?.value === '1';
+    const res = await api('/api/safety/verify', {
+      method: 'POST',
+      body: {
+        employee_code: document.getElementById('svEmpCode').value.trim(),
+        vehicle_number: document.getElementById('svVehicleNumber').value.trim(),
+        vehicle_type: document.getElementById('svVehicleType').value,
+        check_type: document.getElementById('svCheckType').value,
+        compliant,
+        remarks: document.getElementById('svRemarks').value.trim(),
+        photo_evidence: state.photoEvidenceBase64
+      }
+    });
+    showToast(compliant
+      ? `Saved: ${res.verification.status_label}`
+      : `Violation logged (${res.verification.status_label}) — sent to Admin for penalty review`);
+    e.target.reset();
+    state.photoEvidenceBase64 = null;
+    document.getElementById('svPhotoPreviewWrap').classList.add('hidden');
+    updateComplianceLabels();
+    await refreshNotifications();
+    await loadSafetyTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+/* ==================== PENALTY MANAGEMENT TAB ==================== */
+async function loadPenaltiesTab() {
+  const st = document.getElementById('penFilterStatus').value;
+  const cat = document.getElementById('penFilterCategory').value;
+  const res = await api(`/api/penalties?status=${encodeURIComponent(st)}&category=${encodeURIComponent(cat)}`);
+  state.penalties = res.penalties || [];
+
+  document.getElementById('penPendingCount').textContent = res.summary.pending;
+  document.getElementById('penApprovedCount').textContent = res.summary.approved;
+  document.getElementById('penRepeatCount').textContent = res.summary.repeatOffenders;
+  document.getElementById('penTotalAmount').textContent = `${state.currency}${res.summary.totalApprovedAmount}`;
+
+  const isAdmin = state.user.role === 'admin' || state.user.role === 'super_admin';
+  document.getElementById('penaltiesTableBody').innerHTML = state.penalties.length
+    ? state.penalties.map((p) => {
+      const finalAmt = p.adjusted_amount !== null ? p.adjusted_amount : p.amount;
+      const badgeCls = p.status === 'pending' ? 'badge-amber' : p.status === 'waived' ? 'badge-muted' : 'badge-green';
+      return `
+        <tr>
+          <td>${esc(p.violation_date)}</td>
+          <td><strong>${esc(p.employee_code)}</strong> ${esc(p.employee_name || '')}</td>
+          <td><span class="badge badge-blue">${esc(p.category.toUpperCase())}</span></td>
+          <td>
+            ${esc(p.reason)}
+            ${Number(p.is_repeat_offender) ? `<span class="badge badge-red">Repeat #${p.repeat_count}</span>` : `<span class="muted-sm">(#${p.repeat_count})</span>`}
+          </td>
+          <td><strong>${state.currency}${finalAmt}</strong></td>
+          <td><span class="badge ${badgeCls}">${esc(p.status.toUpperCase())}</span></td>
+          <td>${esc(p.reviewed_by || '-')}</td>
+          <td>
+            ${isAdmin
+              ? `<button class="btn-outline-sm" onclick="openPenaltyReview(${p.id})"><i class="fa-solid fa-pen-to-square"></i> Review</button>`
+              : (p.admin_notes ? `<span class="muted-sm">${esc(p.admin_notes)}</span>` : '-')}
+          </td>
+        </tr>
+      `;
+    }).join('')
+    : `<tr><td colspan="8" class="muted-sm">No penalty records found.</td></tr>`;
+}
+
+document.getElementById('penFilterStatus').addEventListener('change', loadPenaltiesTab);
+document.getElementById('penFilterCategory').addEventListener('change', loadPenaltiesTab);
+
+document.getElementById('manualPenaltyForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/penalties', {
+      method: 'POST',
+      body: {
+        employee_code: document.getElementById('mpEmpCode').value.trim(),
+        category: document.getElementById('mpCategory').value,
+        amount: Number(document.getElementById('mpAmount').value),
+        reason: document.getElementById('mpReason').value.trim()
+      }
+    });
+    e.target.reset();
+    showToast('Penalty logged (Pending Admin Review)');
+    await loadPenaltiesTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+window.openPenaltyReview = function (penaltyId) {
+  const p = state.penalties.find((item) => item.id === penaltyId);
+  if (!p) return;
+  openModal('Review & Approve Penalty', `
+    <p><strong>Employee:</strong> ${esc(p.employee_name || p.employee_code)} (${esc(p.employee_code)})</p>
+    <p><strong>Violation:</strong> ${esc(p.category.toUpperCase())} on ${esc(p.violation_date)}</p>
+    <p class="muted-sm">${esc(p.reason)}</p>
+    <div class="form-group">
+      <label>Decision</label>
+      <select id="revDecision">
+        <option value="approve">Approve Standard Penalty (${state.currency}${p.amount})</option>
+        <option value="adjust">Adjust / Correct Amount</option>
+        <option value="waive">Waive / Dismiss Penalty (${state.currency}0)</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Corrected Amount (${state.currency})</label>
+      <input type="number" id="revAmount" value="${p.adjusted_amount !== null ? p.adjusted_amount : p.amount}" min="0" />
+    </div>
+    <div class="form-group">
+      <label>Admin Notes</label>
+      <input type="text" id="revNotes" value="${esc(p.admin_notes || '')}" placeholder="Reason for approval, correction, or waiver..." />
+    </div>
+    <button type="button" class="btn-primary btn-full" onclick="submitPenaltyReview(${p.id})">Save Review Decision</button>
+  `);
+};
+
+window.submitPenaltyReview = async function (penaltyId) {
+  try {
+    await api(`/api/penalties/${penaltyId}/review`, {
+      method: 'PATCH',
+      body: {
+        decision: document.getElementById('revDecision').value,
+        adjusted_amount: Number(document.getElementById('revAmount').value),
+        admin_notes: document.getElementById('revNotes').value.trim()
+      }
+    });
+    closeModal();
+    showToast('Penalty review saved & employee notified');
+    await loadPenaltiesTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+/* ==================== EMPLOYEES & USERS TAB ==================== */
+async function loadMembersAndUsersTab() {
+  const [empRes, usrRes] = await Promise.all([api('/api/employees'), api('/api/auth/users')]);
+  state.employees = empRes.employees || [];
+  state.users = usrRes.users || [];
+
+  document.getElementById('membersListBody').innerHTML = state.employees.map((m) => `
+    <tr>
+      <td><strong>${esc(m.emp_code)}</strong></td>
+      <td>${esc(m.name)}</td>
+      <td>${esc(m.department)}</td>
+      <td>${esc(m.designation || 'Staff')}</td>
+      <td>${esc(m.phone || m.email || '-')}</td>
+      <td>
+        <button class="btn-danger-sm" onclick="deleteMember('${esc(m.emp_code)}')">
+          <i class="fa-solid fa-trash"></i> Remove
+        </button>
+      </td>
+    </tr>
+  `).join('');
+
+  document.getElementById('usersTableBody').innerHTML = state.users.map((u) => `
+    <tr>
+      <td><strong>${esc(u.username)}</strong></td>
+      <td>${esc(u.full_name)}</td>
+      <td><span class="badge badge-blue">${esc(u.role.toUpperCase())}</span></td>
+      <td>${esc(u.employee_code || '-')}</td>
+      <td>${u.last_login ? esc(u.last_login.slice(0, 16).replace('T', ' ')) : 'Never'}</td>
+      <td><span class="badge ${Number(u.is_active) ? 'badge-green' : 'badge-red'}">${Number(u.is_active) ? 'Active' : 'Disabled'}</span></td>
+      <td>
+        <button class="btn-outline-sm" onclick="toggleUserActive(${u.id}, ${Number(u.is_active) ? 'false' : 'true'})">
+          ${Number(u.is_active) ? 'Disable' : 'Enable'}
+        </button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+document.getElementById('addMemberForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await api('/api/employees', {
+      method: 'POST',
+      body: {
+        emp_code: document.getElementById('memId').value.trim(),
+        name: document.getElementById('memName').value.trim(),
+        department: document.getElementById('memDept').value.trim(),
+        designation: document.getElementById('memDesig').value.trim(),
+        phone: document.getElementById('memPhone').value.trim(),
+        email: document.getElementById('memEmail').value.trim(),
+        create_login: document.getElementById('memCreateLogin').checked,
+        password: document.getElementById('memLoginPass').value || 'Employee@123'
+      }
+    });
+    e.target.reset();
+    document.getElementById('memCreateLogin').checked = true;
+    showToast(res.loginInfo
+      ? `Employee added! Login created: ${res.loginInfo.username}`
+      : 'Employee added successfully!');
+    await loadMembersAndUsersTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+window.deleteMember = async function (code) {
+  try {
+    const res = await api(`/api/employees/${encodeURIComponent(code)}`, { method: 'DELETE' });
+    showToast(res.message);
+    await loadMembersAndUsersTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+document.getElementById('createUserForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/auth/users', {
+      method: 'POST',
+      body: {
+        username: document.getElementById('uUsername').value.trim(),
+        email: document.getElementById('uEmail').value.trim(),
+        full_name: document.getElementById('uFullName').value.trim(),
+        role: document.getElementById('uRole').value,
+        employee_code: document.getElementById('uEmpCode').value.trim() || null,
+        password: document.getElementById('uPassword').value
+      }
+    });
+    e.target.reset();
+    showToast('Portal user account created!');
+    await loadMembersAndUsersTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+window.toggleUserActive = async function (id, nextActive) {
+  try {
+    await api(`/api/auth/users/${id}`, { method: 'PATCH', body: { is_active: nextActive } });
+    showToast('User status updated');
+    await loadMembersAndUsersTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+/* ==================== REPORTS & EXPORTS ==================== */
+async function initReportsTab() {
+  if (!document.getElementById('repFrom').value) {
+    const d = state.selectedDate;
+    document.getElementById('repFrom').value = d.slice(0, 8) + '01';
+    document.getElementById('repTo').value = d;
+  }
+  await runReport();
+}
+
+async function runReport() {
+  const kind = document.getElementById('repKind').value;
+  const period = document.getElementById('repPeriod').value;
+  const from = document.getElementById('repFrom').value;
+  const to = document.getElementById('repTo').value;
+  const status = document.getElementById('repStatusFilter').value;
+  const q = document.getElementById('repSearch').value.trim();
+
+  const params = new URLSearchParams({ period, date: state.selectedDate, q });
+  if (period === 'custom' && from && to) {
+    params.set('from', from);
+    params.set('to', to);
+  }
+
+  if (kind === 'attendance') {
+    if (status) params.set('status', status);
+    const data = await api(`/api/reports/attendance?${params.toString()}`);
+    state.reportData = { kind: 'attendance', ...data };
+    document.getElementById('reportSectionTitle').textContent = `${period.toUpperCase()} Attendance Summary`;
+    document.getElementById('reportRangeLabel').textContent = `${data.from} to ${data.to}`;
+
+    document.getElementById('reportTableHead').innerHTML = `
+      <tr>
+        <th>ID</th><th>Name</th><th>Department</th><th>Present</th><th>Absent</th><th>Late</th><th>Worked Hrs</th><th>Attendance %</th>
+      </tr>
+    `;
+    document.getElementById('reportTableBody').innerHTML = data.employeeSummary.map((r) => `
+      <tr>
+        <td><strong>${esc(r.emp_code)}</strong></td>
+        <td>${esc(r.name)}</td>
+        <td>${esc(r.department)}</td>
+        <td>${r.present}</td>
+        <td>${r.absent}</td>
+        <td>${r.late}</td>
+        <td>${r.total_hours}h</td>
+        <td><span class="pct-badge ${r.attendance_pct >= 75 ? 'pct-good' : 'pct-low'}">${r.attendance_pct}%</span></td>
+      </tr>
+    `).join('');
+  } else {
+    const data = await api(`/api/reports/safety?${params.toString()}`);
+    state.reportData = { kind: 'safety', ...data };
+    document.getElementById('reportSectionTitle').textContent = `${period.toUpperCase()} Safety & Vehicle Report`;
+    document.getElementById('reportRangeLabel').textContent = `${data.from} to ${data.to}`;
+
+    document.getElementById('reportTableHead').innerHTML = `
+      <tr>
+        <th>Date</th><th>Time</th><th>Employee</th><th>Vehicle</th><th>Check Type</th><th>Outcome</th><th>Guard</th>
+      </tr>
+    `;
+    document.getElementById('reportTableBody').innerHTML = data.verifications.length
+      ? data.verifications.map((v) => `
+        <tr>
+          <td>${esc(v.verification_date)}</td>
+          <td>${esc(v.verification_time)}</td>
+          <td><strong>${esc(v.employee_code)}</strong> ${esc(v.employee_name || '')}</td>
+          <td>${esc(v.vehicle_number)} (${esc(v.vehicle_type)})</td>
+          <td>${esc(v.check_type.toUpperCase())}</td>
+          <td><span class="badge ${Number(v.compliant) ? 'badge-green' : 'badge-red'}">${esc(v.status_label)}</span></td>
+          <td>${esc(v.guard_name)}</td>
+        </tr>
+      `).join('')
+      : `<tr><td colspan="7" class="muted-sm">No safety records in this period.</td></tr>`;
+  }
+}
+
+document.getElementById('runReportBtn').addEventListener('click', runReport);
+document.getElementById('repKind').addEventListener('change', runReport);
+document.getElementById('repPeriod').addEventListener('change', runReport);
+
+async function exportReportExcel() {
+  if (typeof XLSX === 'undefined') return showToast('Excel library not loaded');
+  if (!state.reportData) await initReportsTab();
+
+  const d = state.reportData;
+  let rows = [];
+  let sheetName = 'Report';
+  if (d.kind === 'attendance') {
+    sheetName = 'AttendanceSummary';
+    rows = d.employeeSummary.map((r) => ({
+      'Employee ID': r.emp_code,
+      Name: r.name,
+      Department: r.department,
+      Present: r.present,
+      Absent: r.absent,
+      Late: r.late,
+      'Total Hours': r.total_hours,
+      'Attendance %': `${r.attendance_pct}%`
+    }));
+  } else {
+    sheetName = 'SafetyReport';
+    rows = d.verifications.map((v) => ({
+      Date: v.verification_date,
+      Time: v.verification_time,
+      'Employee ID': v.employee_code,
+      Name: v.employee_name || '',
+      Vehicle: v.vehicle_number,
+      Type: v.vehicle_type,
+      'Check Type': v.check_type,
+      Outcome: v.status_label,
+      Guard: v.guard_name
+    }));
+  }
+
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  XLSX.writeFile(wb, `AttendX_${sheetName}_${d.from}_to_${d.to}.xlsx`);
+  showToast('Excel report downloaded!');
+}
+
+document.getElementById('exportReportExcelBtn').addEventListener('click', exportReportExcel);
+document.getElementById('exportExcelBtn').addEventListener('click', exportReportExcel);
+
+document.getElementById('exportReportPdfBtn').addEventListener('click', async () => {
+  if (!window.jspdf) return showToast('PDF library not loaded');
+  if (!state.reportData) await initReportsTab();
+  const d = state.reportData;
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape' });
+
+  doc.setFontSize(16);
+  doc.text(`${state.officeSettings?.company_name || 'AttendX Pro'} — ${d.kind.toUpperCase()} REPORT`, 14, 16);
+  doc.setFontSize(10);
+  doc.text(`Period: ${d.from} to ${d.to} | Generated: ${new Date().toLocaleString()}`, 14, 23);
+
+  if (d.kind === 'attendance') {
+    doc.autoTable({
+      startY: 28,
+      head: [['ID', 'Name', 'Department', 'Present', 'Absent', 'Late', 'Worked Hrs', 'Attendance %']],
+      body: d.employeeSummary.map((r) => [r.emp_code, r.name, r.department, r.present, r.absent, r.late, `${r.total_hours}h`, `${r.attendance_pct}%`])
+    });
+  } else {
+    doc.autoTable({
+      startY: 28,
+      head: [['Date', 'Time', 'Emp ID', 'Name', 'Vehicle', 'Check', 'Outcome', 'Guard']],
+      body: d.verifications.map((v) => [v.verification_date, v.verification_time, v.employee_code, v.employee_name || '', v.vehicle_number, v.check_type, v.status_label, v.guard_name])
+    });
+  }
+
+  doc.save(`AttendX_${d.kind}_Report_${d.from}.pdf`);
+  showToast('PDF report downloaded!');
+});
+
+document.getElementById('printReportBtn').addEventListener('click', () => window.print());
+
+/* ==================== SETTINGS, AUDIT & BACKUPS ==================== */
+async function loadSettingsTab() {
+  const [setRes, backupRes, auditRes] = await Promise.all([
+    api('/api/settings'),
+    api('/api/backups'),
+    api('/api/audit-logs')
+  ]);
+  const s = setRes.settings;
+  document.getElementById('setCompanyName').value = s.company_name;
+  document.getElementById('setTimezone').value = s.timezone;
+  document.getElementById('setStartTime').value = s.office_start_time;
+  document.getElementById('setEndTime').value = s.office_end_time;
+  document.getElementById('setGraceMin').value = s.grace_period_minutes;
+  document.getElementById('setWifiLabel').value = s.office_wifi_label;
+  document.getElementById('setEnforceNet').checked = Boolean(s.enforce_office_network);
+  document.getElementById('setAuthorizedIps').value = (s.authorized_ips_list || []).join('\n');
+  document.getElementById('detectedIpLabel').textContent = setRes.your_ip || 'unknown';
+  document.getElementById('setCurrency').value = s.currency_symbol;
+  document.getElementById('setLatePenalty').value = s.late_penalty_amount;
+  document.getElementById('setHelmetPenalty').value = s.helmet_penalty_amount;
+  document.getElementById('setSeatbeltPenalty').value = s.seatbelt_penalty_amount;
+  document.getElementById('setRepeatThreshold').value = s.repeat_violation_threshold;
+  document.getElementById('setWebhookUrl').value = s.webhook_url || '';
+  document.getElementById('setEmailEnabled').checked = Boolean(s.email_enabled);
+  document.getElementById('setWhatsappEnabled').checked = Boolean(s.whatsapp_enabled);
+
+  document.getElementById('backupsList').innerHTML = backupRes.backups.length
+    ? backupRes.backups.map((b) => `
+      <div class="feed-item">
+        <div>
+          <strong>${esc(b.filename)}</strong>
+          <p>${esc(b.record_summary)} • ${Math.round((b.size_bytes || 0) / 1024)} KB</p>
+        </div>
+        <a class="btn-outline-sm" style="text-decoration:none;" href="/api/backups/${encodeURIComponent(b.filename)}/download">Download</a>
+      </div>
+    `).join('')
+    : `<p class="muted-sm">No manual backups created yet.</p>`;
+
+  document.getElementById('auditLogsList').innerHTML = auditRes.logs.slice(0, 30).map((l) => `
+    <div class="feed-item">
+      <div>
+        <strong>${esc(l.action)} (${esc(l.username)})</strong>
+        <p>${esc(l.details)} • IP: ${esc(l.ip_address || '-')}</p>
+      </div>
+      <span class="muted-sm">${esc(l.created_at.slice(0, 16).replace('T', ' '))}</span>
+    </div>
+  `).join('');
+}
+
+document.getElementById('addMyIpBtn').addEventListener('click', () => {
+  const ip = document.getElementById('detectedIpLabel').textContent.trim();
+  if (!ip || ip === '...') return;
+  const area = document.getElementById('setAuthorizedIps');
+  const lines = area.value.split('\n').map((s) => s.trim()).filter(Boolean);
+  if (!lines.includes(ip)) {
+    lines.push(ip);
+    area.value = lines.join('\n');
+    showToast(`Added ${ip} to list (click Save Configuration)`);
+  }
+});
+
+document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const ips = document.getElementById('setAuthorizedIps').value.split('\n').map((s) => s.trim()).filter(Boolean);
+    const res = await api('/api/settings', {
+      method: 'PUT',
+      body: {
+        company_name: document.getElementById('setCompanyName').value.trim(),
+        timezone: document.getElementById('setTimezone').value.trim(),
+        office_start_time: document.getElementById('setStartTime').value,
+        office_end_time: document.getElementById('setEndTime').value,
+        grace_period_minutes: Number(document.getElementById('setGraceMin').value),
+        office_wifi_label: document.getElementById('setWifiLabel').value.trim(),
+        enforce_office_network: document.getElementById('setEnforceNet').checked,
+        authorized_ips_list: ips,
+        currency_symbol: document.getElementById('setCurrency').value.trim() || '₹',
+        late_penalty_amount: Number(document.getElementById('setLatePenalty').value),
+        helmet_penalty_amount: Number(document.getElementById('setHelmetPenalty').value),
+        seatbelt_penalty_amount: Number(document.getElementById('setSeatbeltPenalty').value),
+        repeat_violation_threshold: Number(document.getElementById('setRepeatThreshold').value),
+        webhook_url: document.getElementById('setWebhookUrl').value.trim(),
+        email_enabled: document.getElementById('setEmailEnabled').checked,
+        whatsapp_enabled: document.getElementById('setWhatsappEnabled').checked
+      }
+    });
+    state.officeSettings = res.settings;
+    state.currency = res.settings.currency_symbol;
+    document.getElementById('brandCompanyName').textContent = res.settings.company_name;
+    showToast('Settings saved successfully!');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('createBackupBtn').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/backups', { method: 'POST', body: {} });
+    showToast(`Backup created: ${res.backup.filename}`);
+    await loadSettingsTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+/* ==================== REAL-TIME NOTIFICATIONS ==================== */
+function connectNotificationStream() {
+  if (state.eventSource) state.eventSource.close();
+  try {
+    const es = new EventSource('/api/notifications/stream');
+    es.addEventListener('notification', (ev) => {
+      const n = JSON.parse(ev.data);
+      state.notifications.unshift(n);
+      renderNotificationsUI();
+      showToast(`${n.title}: ${n.message}`, 4500);
+      if (state.activeTab === 'dashboardTab') renderRecentDashboardFeed();
+    });
+    state.eventSource = es;
+  } catch {}
+}
+
+async function refreshNotifications() {
+  if (!state.user) return;
+  try {
+    const res = await api('/api/notifications');
+    state.notifications = res.notifications || [];
+    renderNotificationsUI();
+  } catch {}
+}
+
+function renderNotificationsUI() {
+  const unread = state.notifications.filter((n) => Number(n.is_read) === 0).length;
+  const badge = document.getElementById('notifBadgeCount');
+  badge.textContent = unread > 99 ? '99+' : String(unread);
+  badge.classList.toggle('hidden', unread === 0);
+
+  const body = document.getElementById('notifDrawerBody');
+  body.innerHTML = state.notifications.length
+    ? state.notifications.map((n) => `
+      <div class="feed-item" style="${Number(n.is_read) ? 'opacity:0.72;' : 'border-color:var(--primary);'}">
+        <div>
+          <strong>${esc(n.title)}</strong>
+          <p>${esc(n.message)}</p>
+          <span class="muted-sm">${esc(n.created_at.slice(0, 19).replace('T', ' '))}</span>
+        </div>
+        ${!Number(n.is_read) ? `<button class="btn-outline-sm" onclick="markNotifRead(${n.id})">Read</button>` : ''}
+      </div>
+    `).join('')
+    : `<p class="muted-sm">No notifications yet.</p>`;
+}
+
+window.markNotifRead = async function (id) {
+  await api(`/api/notifications/${id}/read`, { method: 'PATCH' });
+  const item = state.notifications.find((n) => n.id === id);
+  if (item) item.is_read = 1;
+  renderNotificationsUI();
+};
+
+function openNotifDrawer() {
+  document.getElementById('notifDrawer').classList.remove('hidden');
+}
+document.getElementById('notifBellBtn').addEventListener('click', openNotifDrawer);
+document.getElementById('closeNotifDrawerBtn').addEventListener('click', () => {
+  document.getElementById('notifDrawer').classList.add('hidden');
+});
+document.getElementById('markAllNotifsReadBtn').addEventListener('click', async () => {
+  await api('/api/notifications/read-all', { method: 'POST' });
+  state.notifications.forEach((n) => (n.is_read = 1));
+  renderNotificationsUI();
+});
+
+/* ==================== MODAL & ACCOUNT PASSWORD ==================== */
+function openModal(title, html) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modalOverlay').classList.remove('hidden');
+}
+function closeModal() {
+  document.getElementById('modalOverlay').classList.add('hidden');
+}
+document.getElementById('closeModalBtn').addEventListener('click', closeModal);
+document.getElementById('modalOverlay').addEventListener('click', (e) => {
+  if (e.target.id === 'modalOverlay') closeModal();
+});
+
+document.getElementById('openAccountModalBtn').addEventListener('click', () => {
+  openModal('Account Security — Change Password', `
+    <p class="muted-sm">Signed in as <strong>${esc(state.user.full_name)}</strong> (${esc(state.user.username)})</p>
+    <div class="form-group">
+      <label>Current Password</label>
+      <input type="password" id="cpCurrent" placeholder="Current password" />
+    </div>
+    <div class="form-group">
+      <label>New Password (min 6 chars)</label>
+      <input type="password" id="cpNew" placeholder="New password" />
+    </div>
+    <button type="button" class="btn-primary btn-full" onclick="submitPasswordChange()">Update Password</button>
+  `);
+});
+
+window.submitPasswordChange = async function () {
+  try {
+    await api('/api/auth/change-password', {
+      method: 'POST',
+      body: {
+        currentPassword: document.getElementById('cpCurrent').value,
+        newPassword: document.getElementById('cpNew').value
+      }
+    });
+    closeModal();
+    showToast('Password updated successfully!');
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+/* ==================== INIT ==================== */
+bootstrapSession();

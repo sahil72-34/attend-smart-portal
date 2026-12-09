@@ -1,0 +1,129 @@
+const { insert, get, all } = require('../db');
+
+/**
+ * In-memory SSE subscriber registry for real-time in-app notifications.
+ * Falls back cleanly in serverless environments via database polling.
+ */
+const subscribers = new Set();
+
+function addSseClient(res, user) {
+  const client = { res, user };
+  subscribers.add(client);
+  return () => subscribers.delete(client);
+}
+
+function broadcastNotification(record) {
+  const payload = `event: notification\ndata: ${JSON.stringify(record)}\n\n`;
+  for (const client of subscribers) {
+    const matchesUser = record.user_id && Number(record.user_id) === Number(client.user.id);
+    const matchesEmp = record.employee_code && client.user.employee_code === record.employee_code;
+    const matchesRole = record.target_role && (
+      record.target_role === client.user.role ||
+      (record.target_role === 'admin' && client.user.role === 'super_admin')
+    );
+    const isBroadcast = !record.user_id && !record.target_role && !record.employee_code;
+    if (matchesUser || matchesEmp || matchesRole || isBroadcast) {
+      try {
+        client.res.write(payload);
+      } catch {
+        subscribers.delete(client);
+      }
+    }
+  }
+}
+
+/**
+ * Future-ready Email / WhatsApp / Webhook dispatcher.
+ * When SMTP / WhatsApp API / Webhook URL is configured in settings or env,
+ * dispatches outbound alerts without blocking the primary HTTP request.
+ */
+async function dispatchExternalChannels(notification, settings) {
+  let emailStatus = 'disabled';
+  let whatsappStatus = 'disabled';
+
+  if (settings && Number(settings.email_enabled)) {
+    emailStatus = process.env.SMTP_HOST ? 'queued' : 'ready_needs_smtp_env';
+  }
+  if (settings && Number(settings.whatsapp_enabled)) {
+    whatsappStatus = process.env.WHATSAPP_API_TOKEN ? 'queued' : 'ready_needs_whatsapp_env';
+  }
+
+  const webhookUrl = (settings && settings.webhook_url) || process.env.NOTIFICATION_WEBHOOK_URL || '';
+  if (webhookUrl && /^https?:\/\//i.test(webhookUrl)) {
+    fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event: notification.type,
+        title: notification.title,
+        message: notification.message,
+        severity: notification.severity,
+        employee_code: notification.employee_code,
+        created_at: notification.created_at
+      })
+    }).catch(() => {});
+  }
+
+  return { emailStatus, whatsappStatus };
+}
+
+async function createNotification({
+  userId = null,
+  targetRole = null,
+  employeeCode = null,
+  type,
+  title,
+  message,
+  severity = 'info'
+}) {
+  const settings = await get('SELECT email_enabled, whatsapp_enabled, webhook_url FROM office_settings WHERE id = 1');
+  const nowIso = new Date().toISOString();
+
+  const tempRecord = { type, title, message, severity, employee_code: employeeCode, created_at: nowIso };
+  const { emailStatus, whatsappStatus } = await dispatchExternalChannels(tempRecord, settings);
+
+  const res = await insert(
+    `INSERT INTO notifications (
+      user_id, target_role, employee_code, type, title, message, severity, is_read, email_status, whatsapp_status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+    [userId, targetRole, employeeCode, type, title, message, severity, emailStatus, whatsappStatus, nowIso]
+  );
+
+  const created = await get('SELECT * FROM notifications WHERE id = ?', [res.id]);
+  if (created) {
+    broadcastNotification(created);
+  }
+  return created;
+}
+
+async function getNotificationsForUser(user, limit = 50) {
+  const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
+  if (user.role === 'super_admin' || user.role === 'admin') {
+    return all(
+      `SELECT * FROM notifications
+       WHERE target_role IN ('admin', 'super_admin') OR user_id = ?
+       ORDER BY id DESC LIMIT ?`,
+      [user.id, safeLimit]
+    );
+  }
+  if (user.role === 'employee') {
+    return all(
+      `SELECT * FROM notifications
+       WHERE user_id = ? OR employee_code = ? OR target_role = 'employee'
+       ORDER BY id DESC LIMIT ?`,
+      [user.id, user.employee_code || '__none__', safeLimit]
+    );
+  }
+  return all(
+    `SELECT * FROM notifications
+     WHERE user_id = ? OR target_role = 'guard'
+     ORDER BY id DESC LIMIT ?`,
+    [user.id, safeLimit]
+  );
+}
+
+module.exports = {
+  addSseClient,
+  createNotification,
+  getNotificationsForUser
+};

@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="description" content="AttendX Pro - Smart Company Management, Employee Attendance & Safety Portal" />
+  <title>AttendX Pro | Smart Company Management &amp; Safety Portal</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+  <link rel="apple-touch-icon" href="/icons/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Chart.js for Analytics -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <!-- SheetJS for Excel Report Export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- jsPDF & AutoTable for PDF Report Export -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ================= LOGIN VIEW ================= -->
+  <div id="loginView" class="login-shell">
+    <div class="login-topbar">
+      <div class="brand-inline">
+        <div class="brand-icon"><i class="fa-solid fa-shield-halved"></i></div>
+        <div>
+          <strong>AttendX Pro</strong>
+          <span>Smart Company &amp; Safety Portal</span>
+        </div>
+      </div>
+      <div class="login-top-actions">
+        <button id="installPwaBtnLogin" class="btn-outline-sm hidden" type="button">
+          <i class="fa-solid fa-mobile-screen-button"></i> Install App
+        </button>
+        <button id="themeToggleLogin" class="icon-btn" type="button" title="Toggle Light/Dark Mode">
+          <i class="fa-solid fa-sun"></i>
+        </button>
+      </div>
+    </div>
+
+    <div class="login-grid">
+      <div class="login-hero">
+        <span class="hero-pill"><i class="fa-solid fa-bolt"></i> Enterprise Attendance &amp; Gate Safety</span>
+        <h1>Smart Workforce Attendance &amp; Vehicle Safety Portal</h1>
+        <p>Unified check-in verification over authorized company networks, real-time gate helmet &amp; seat belt compliance, penalty governance, and instant Excel/PDF reporting.</p>
+
+        <div class="hero-features">
+          <div class="hf-card">
+            <i class="fa-solid fa-wifi"></i>
+            <div>
+              <h4>Server-Verified Wi-Fi</h4>
+              <span>IP &amp; subnet verified check-ins with automatic grace period &amp; late detection.</span>
+            </div>
+          </div>
+          <div class="hf-card">
+            <i class="fa-solid fa-helmet-safety"></i>
+            <div>
+              <h4>Gate Safety &amp; Vehicles</h4>
+              <span>Security Guard helmet &amp; seat belt verification with optional photo evidence.</span>
+            </div>
+          </div>
+          <div class="hf-card">
+            <i class="fa-solid fa-scale-balanced"></i>
+            <div>
+              <h4>Admin Penalty Review</h4>
+              <span>Configurable violation rules with mandatory admin approval before deduction.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="login-card">
+        <div class="login-card-header">
+          <h2>Sign in to Portal</h2>
+          <p>Enter your company credentials to access your role dashboard</p>
+        </div>
+
+        <form id="loginForm" class="auth-form">
+          <div class="form-group">
+            <label for="loginUsername">Username or Email</label>
+            <div class="input-icon">
+              <i class="fa-solid fa-user"></i>
+              <input type="text" id="loginUsername" placeholder="e.g. admin, emp101, guard1" autocomplete="username" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="loginPassword">Password</label>
+            <div class="input-icon">
+              <i class="fa-solid fa-lock"></i>
+              <input type="password" id="loginPassword" placeholder="Enter your password" autocomplete="current-password" required />
+              <button type="button" id="togglePasswordBtn" class="eye-btn" aria-label="Show password">
+                <i class="fa-regular fa-eye"></i>
+              </button>
+            </div>
+          </div>
+
+          <div id="loginError" class="alert-inline hidden"></div>
+
+          <button type="submit" id="loginSubmitBtn" class="btn-primary btn-full">
+            <i class="fa-solid fa-right-to-bracket"></i> Sign In
+          </button>
+        </form>
+
+        <div class="demo-roles-box">
+          <div class="demo-title">Quick Role Access (Demo Accounts)</div>
+          <div class="demo-btn-grid">
+            <button type="button" class="demo-role-btn" data-user="admin" data-pass="Admin@123">
+              <i class="fa-solid fa-user-tie"></i> Admin
+            </button>
+            <button type="button" class="demo-role-btn" data-user="emp101" data-pass="Employee@123">
+              <i class="fa-solid fa-id-badge"></i> Employee
+            </button>
+            <button type="button" class="demo-role-btn" data-user="guard1" data-pass="Guard@123">
+              <i class="fa-solid fa-shield-halved"></i> Guard
+            </button>
+            <button type="button" class="demo-role-btn" data-user="superadmin" data-pass="SuperAdmin@123">
+              <i class="fa-solid fa-crown"></i> Super Admin
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MAIN APP PORTAL ================= -->
+  <div id="appShell" class="app-layout hidden">
+    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-icon"><i class="fa-solid fa-user-check"></i></div>
+          <div>
+            <h2 id="brandCompanyName">AttendX</h2>
+            <span id="brandRoleSubtitle">Smart Safety Portal</span>
+          </div>
+          <button id="closeSidebarBtn" class="icon-btn mobile-only" type="button" aria-label="Close Menu">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <nav class="nav-menu" id="sidebarNav">
+          <button class="nav-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,employee,guard">
+            <i class="fa-solid fa-gauge-high"></i>
+            <span>Overview</span>
+          </button>
+          <button class="nav-btn" data-tab="markTab" data-roles="super_admin,admin,employee">
+            <i class="fa-solid fa-calendar-check"></i>
+            <span>Smart Attendance</span>
+          </button>
+          <button class="nav-btn" data-tab="safetyTab" data-roles="super_admin,admin,guard,employee">
+            <i class="fa-solid fa-helmet-safety"></i>
+            <span>Vehicle &amp; Safety</span>
+          </button>
+          <button class="nav-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,employee">
+            <i class="fa-solid fa-gavel"></i>
+            <span>Penalties</span>
+          </button>
+          <button class="nav-btn" data-tab="membersTab" data-roles="super_admin,admin">
+            <i class="fa-solid fa-users-gear"></i>
+            <span>Employees &amp; Users</span>
+          </button>
+          <button class="nav-btn" data-tab="reportTab" data-roles="super_admin,admin,guard,employee">
+            <i class="fa-solid fa-chart-pie"></i>
+            <span>Reports &amp; Export</span>
+          </button>
+          <button class="nav-btn" data-tab="settingsTab" data-roles="super_admin,admin">
+            <i class="fa-solid fa-sliders"></i>
+            <span>Settings &amp; Security</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="user-mini-card">
+          <div class="user-avatar" id="sidebarAvatar">A</div>
+          <div class="user-meta">
+            <strong id="sidebarUserName">User</strong>
+            <span id="sidebarUserRole" class="role-badge">Role</span>
+          </div>
+        </div>
+        <div class="sidebar-footer-actions">
+          <button id="installPwaBtn" class="export-btn hidden" type="button">
+            <i class="fa-solid fa-download"></i> Install App
+          </button>
+          <button id="exportExcelBtn" class="export-btn" type="button">
+            <i class="fa-solid fa-file-excel"></i> Quick Excel Export
+          </button>
+          <button id="logoutBtn" class="btn-outline-sm btn-full" type="button">
+            <i class="fa-solid fa-right-from-bracket"></i> Sign Out
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+      <!-- TOP BAR -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="openSidebarBtn" class="icon-btn mobile-only" type="button" aria-label="Open Menu">
+            <i class="fa-solid fa-bars"></i>
+          </button>
+          <div>
+            <h1 id="headerTitle">Dashboard Overview</h1>
+            <p id="headerSub">Real-time workforce attendance and safety operations</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div id="networkBadge" class="net-pill" title="Server-verified network connection">
+            <i class="fa-solid fa-wifi"></i>
+            <span id="networkBadgeText">Checking Network...</span>
+          </div>
+
+          <div class="live-clock-pill">
+            <i class="fa-regular fa-clock"></i>
+            <span id="liveClock">--:--:--</span>
+          </div>
+
+          <div class="date-picker-box" id="topDateBox">
+            <label for="attendanceDate"><i class="fa-regular fa-calendar"></i></label>
+            <input type="date" id="attendanceDate" />
+          </div>
+
+          <button id="themeToggleBtn" class="icon-btn" type="button" title="Switch Light / Dark Mode">
+            <i class="fa-solid fa-sun"></i>
+          </button>
+
+          <button id="notifBellBtn" class="icon-btn notif-btn" type="button" title="Notifications">
+            <i class="fa-solid fa-bell"></i>
+            <span id="notifBadgeCount" class="notif-count hidden">0</span>
+          </button>
+
+          <button id="openAccountModalBtn" class="icon-btn" type="button" title="Account &amp; Password">
+            <i class="fa-solid fa-key"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- ================= TAB 0: OVERVIEW DASHBOARD ================= -->
+      <section id="dashboardTab" class="tab-section active">
+        <div id="overviewKpis" class="stats-grid"></div>
+
+        <!-- Employee Quick Check-In Hero Widget (shown for Employee role on Overview) -->
+        <div id="employeeQuickCard" class="card-box form-pad hidden" style="margin-bottom: 20px;">
+          <div class="checkin-banner">
+            <div>
+              <h3 id="empWelcomeTitle">Good Day!</h3>
+              <p class="sub-text" id="empShiftInfo">Office Timing: 09:00 AM • Grace Period: 10 mins</p>
+              <div id="empTodayStatusLine" class="status-pill-row"></div>
+            </div>
+            <div class="checkin-cta-group">
+              <button id="overviewCheckInBtn" class="btn-success-lg" type="button">
+                <i class="fa-solid fa-fingerprint"></i> Check In Now
+              </button>
+              <button id="overviewCheckOutBtn" class="btn-amber-lg" type="button">
+                <i class="fa-solid fa-door-open"></i> Check Out
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Guard Quick Gate Banner (shown for Guard role on Overview) -->
+        <div id="guardQuickCard" class="card-box form-pad hidden" style="margin-bottom: 20px;">
+          <div class="checkin-banner">
+            <div>
+              <h3>Security Gate Verification Terminal</h3>
+              <p class="sub-text">Search employees or vehicle numbers to verify Helmet &amp; Seat Belt compliance instantaneously.</p>
+            </div>
+            <button id="goToGuardTerminalBtn" class="btn-primary" type="button">
+              <i class="fa-solid fa-shield-halved"></i> Open Gate Verification
+            </button>
+          </div>
+        </div>
+
+        <div class="charts-grid" id="overviewChartsGrid">
+          <div class="card-box form-pad">
+            <div class="card-head-row">
+              <h3><i class="fa-solid fa-chart-line"></i> 7-Day Attendance Trend</h3>
+              <span class="muted-sm">Present, Late &amp; Absent</span>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="attendanceTrendChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card-box form-pad">
+            <div class="card-head-row">
+              <h3><i class="fa-solid fa-shield-check"></i> Safety Compliance Breakdown</h3>
+              <span class="muted-sm">Helmets &amp; Seat Belts</span>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="safetyComplianceChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-box form-pad" style="margin-top: 20px;">
+          <div class="card-head-row">
+            <h3><i class="fa-solid fa-bell"></i> Recent Activity &amp; Alerts</h3>
+            <button id="viewAllNotifsFromDash" class="btn-outline-sm" type="button">Open Notification Center</button>
+          </div>
+          <div id="dashboardRecentFeed" class="recent-feed"></div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 1: SMART ATTENDANCE ================= -->
+      <section id="markTab" class="tab-section">
+        <!-- Self Check-in / Check-out Panel -->
+        <div id="selfAttendancePanel" class="card-box form-pad" style="margin-bottom: 20px;">
+          <div class="checkin-banner">
+            <div>
+              <h3><i class="fa-solid fa-tower-broadcast"></i> Smart Attendance Check-In / Check-Out</h3>
+              <p class="sub-text" id="attNetworkExplain">Verifying your IP against authorized company network...</p>
+              <div id="attSelfStatusTags" class="status-pill-row"></div>
+            </div>
+            <div class="checkin-cta-group">
+              <button id="selfCheckInBtn" class="btn-success-lg" type="button">
+                <i class="fa-solid fa-right-to-bracket"></i> Check In
+              </button>
+              <button id="selfCheckOutBtn" class="btn-amber-lg" type="button">
+                <i class="fa-solid fa-right-from-bracket"></i> Check Out
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin KPI Cards -->
+        <div id="adminAttendanceStats" class="stats-grid">
+          <div class="stat-card blue">
+            <div class="stat-icon"><i class="fa-solid fa-users"></i></div>
+            <div><span>Total Members</span><h3 id="statTotal">0</h3></div>
+          </div>
+          <div class="stat-card green">
+            <div class="stat-icon"><i class="fa-solid fa-circle-check"></i></div>
+            <div><span>Present</span><h3 id="statPresent">0</h3></div>
+          </div>
+          <div class="stat-card red">
+            <div class="stat-icon"><i class="fa-solid fa-circle-xmark"></i></div>
+            <div><span>Absent</span><h3 id="statAbsent">0</h3></div>
+          </div>
+          <div class="stat-card amber">
+            <div class="stat-icon"><i class="fa-solid fa-clock"></i></div>
+            <div><span>Late</span><h3 id="statLate">0</h3></div>
+          </div>
+        </div>
+
+        <!-- Admin Daily Register -->
+        <div id="adminRegisterCard" class="card-box">
+          <div class="toolbar">
+            <div class="search-box">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="text" id="searchInput" placeholder="Search by ID, name, or department..." />
+            </div>
+
+            <div class="toolbar-actions">
+              <button id="legacyMigrateBtn" class="btn-outline-sm hidden" type="button">
+                <i class="fa-solid fa-database"></i> Import Saved Browser Data
+              </button>
+              <button id="markAllPresentBtn" class="btn-success-sm" type="button">
+                <i class="fa-solid fa-check-double"></i> Mark All Present
+              </button>
+              <button id="finalizeAbsentBtn" class="btn-amber-sm" type="button">
+                <i class="fa-solid fa-user-clock"></i> Mark Unchecked Absent
+              </button>
+              <button id="resetTodayBtn" class="btn-outline-sm" type="button">
+                <i class="fa-solid fa-rotate-left"></i> Reset Date
+              </button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Name</th>
+                  <th>Department</th>
+                  <th>Check-In / Out</th>
+                  <th>Hours</th>
+                  <th>Status (<span id="selectedDateLabel">Today</span>)</th>
+                  <th>Overall %</th>
+                </tr>
+              </thead>
+              <tbody id="attendanceTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Employee Monthly History -->
+        <div id="employeeHistoryCard" class="card-box hidden">
+          <div class="toolbar">
+            <h3><i class="fa-solid fa-calendar-days"></i> My Attendance &amp; Working Hours History</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>Check-In</th>
+                  <th>Check-Out</th>
+                  <th>Working Hours</th>
+                  <th>Late (mins)</th>
+                  <th>Network Verified</th>
+                </tr>
+              </thead>
+              <tbody id="employeeHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 2: VEHICLE & SAFETY MANAGEMENT ================= -->
+      <section id="safetyTab" class="tab-section">
+        <!-- Safety Dashboard KPIs -->
+        <div class="stats-grid" id="safetyKpiGrid">
+          <div class="stat-card blue">
+            <div class="stat-icon"><i class="fa-solid fa-car-side"></i></div>
+            <div><span>Registered Vehicles</span><h3 id="safeTotalVehicles">0</h3></div>
+          </div>
+          <div class="stat-card purple">
+            <div class="stat-icon"><i class="fa-solid fa-motorcycle"></i></div>
+            <div><span>Bikes / Cars / Other</span><h3 id="safeVehicleSplit">0 / 0 / 0</h3></div>
+          </div>
+          <div class="stat-card green">
+            <div class="stat-icon"><i class="fa-solid fa-helmet-safety"></i></div>
+            <div><span>Helmet Verified / Viol.</span><h3 id="safeHelmetStats">0 / 0</h3></div>
+          </div>
+          <div class="stat-card amber">
+            <div class="stat-icon"><i class="fa-solid fa-seat-belt"></i><i class="fa-solid fa-shield-halved"></i></div>
+            <div><span>Seat Belt Verified / Viol.</span><h3 id="safeSeatbeltStats">0 / 0</h3></div>
+          </div>
+        </div>
+
+        <!-- Guard & Admin Safety Verification Terminal -->
+        <div id="guardVerifyCard" class="card-box form-pad" style="margin-bottom: 20px;">
+          <div class="card-head-row">
+            <div>
+              <h2><i class="fa-solid fa-shield-halved"></i> Gate Safety Verification</h2>
+              <p class="sub-text" style="margin-bottom: 0;">Search by Employee ID, Name, or Vehicle Number to verify Helmet or Seat Belt compliance</p>
+            </div>
+          </div>
+
+          <div class="guard-grid">
+            <div>
+              <div class="search-box" style="width: 100%; margin-bottom: 12px;">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="guardSearchInput" placeholder="Search Employee ID, Name, or Vehicle No (e.g. MH12AB1011)..." />
+              </div>
+              <div id="guardLookupResults" class="lookup-list"></div>
+            </div>
+
+            <form id="safetyVerifyForm" class="safety-form-box">
+              <h4>Record Verification</h4>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>Employee ID *</label>
+                  <input type="text" id="svEmpCode" placeholder="e.g. 101" required />
+                </div>
+                <div class="form-group">
+                  <label>Vehicle Number</label>
+                  <input type="text" id="svVehicleNumber" placeholder="e.g. MH12AB1011" />
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>Vehicle Type</label>
+                  <select id="svVehicleType">
+                    <option value="bike">Bike / Scooter</option>
+                    <option value="car">Car</option>
+                    <option value="other">Other Vehicle</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Safety Check Type</label>
+                  <select id="svCheckType">
+                    <option value="helmet">Bike Helmet Check</option>
+                    <option value="seatbelt">Car Seat Belt Check</option>
+                    <option value="general">General Vehicle Safety</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Verification Result *</label>
+                <div class="compliance-toggle">
+                  <label class="radio-pill pass">
+                    <input type="radio" name="svCompliant" value="1" checked />
+                    <span><i class="fa-solid fa-circle-check"></i> <span id="svPassLabel">Helmet Worn</span></span>
+                  </label>
+                  <label class="radio-pill fail">
+                    <input type="radio" name="svCompliant" value="0" />
+                    <span><i class="fa-solid fa-triangle-exclamation"></i> <span id="svFailLabel">Helmet Not Worn</span></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>Optional Photo Evidence</label>
+                  <input type="file" id="svPhotoInput" accept="image/*" />
+                </div>
+                <div class="form-group">
+                  <label>Remarks (Optional)</label>
+                  <input type="text" id="svRemarks" placeholder="Gate note..." />
+                </div>
+              </div>
+
+              <div id="svPhotoPreviewWrap" class="hidden" style="margin-bottom: 10px;">
+                <img id="svPhotoPreview" alt="Evidence preview" style="max-height: 90px; border-radius: 8px;" />
+                <button type="button" id="svClearPhotoBtn" class="btn-outline-sm">Clear Photo</button>
+              </div>
+
+              <button type="submit" class="btn-primary btn-full">
+                <i class="fa-solid fa-clipboard-check"></i> Save Safety Verification
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Vehicle Registration & Directory -->
+        <div class="card-box form-pad" style="margin-bottom: 20px;">
+          <div class="card-head-row">
+            <h3><i class="fa-solid fa-motorcycle"></i> Registered Company &amp; Employee Vehicles</h3>
+          </div>
+          <form id="registerVehicleForm" class="member-form" style="margin: 14px 0 18px;">
+            <input type="text" id="vehEmpCode" placeholder="Employee ID (e.g. 101)" required />
+            <select id="vehType" required>
+              <option value="bike">Bike / Scooter</option>
+              <option value="car">Car</option>
+              <option value="other">Other Vehicle</option>
+            </select>
+            <input type="text" id="vehNumber" placeholder="Vehicle No (e.g. MH12XY9988)" required />
+            <input type="text" id="vehModel" placeholder="Model (e.g. Honda Activa)" />
+            <input type="text" id="vehColor" placeholder="Color" />
+            <button type="submit" class="btn-primary"><i class="fa-solid fa-plus"></i> Register Vehicle</button>
+          </form>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Vehicle No</th>
+                  <th>Type</th>
+                  <th>Model / Color</th>
+                  <th>Employee ID</th>
+                  <th>Employee Name</th>
+                  <th>Department</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="vehiclesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Safety Verification History -->
+        <div class="card-box">
+          <div class="toolbar">
+            <h3><i class="fa-solid fa-clock-rotate-left"></i> Safety Verification History</h3>
+            <div class="toolbar-actions">
+              <select id="svFilterType" class="select-sm">
+                <option value="">All Checks</option>
+                <option value="helmet">Helmet Checks</option>
+                <option value="seatbelt">Seat Belt Checks</option>
+              </select>
+              <select id="svFilterStatus" class="select-sm">
+                <option value="">All Outcomes</option>
+                <option value="1">Compliant Only</option>
+                <option value="0">Violations Only</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date &amp; Time</th>
+                  <th>Employee</th>
+                  <th>Vehicle</th>
+                  <th>Check Type</th>
+                  <th>Status</th>
+                  <th>Verified By</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody id="safetyHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 3: PENALTY MANAGEMENT ================= -->
+      <section id="penaltiesTab" class="tab-section">
+        <div class="stats-grid">
+          <div class="stat-card amber">
+            <div class="stat-icon"><i class="fa-solid fa-hourglass-half"></i></div>
+            <div><span>Pending Admin Review</span><h3 id="penPendingCount">0</h3></div>
+          </div>
+          <div class="stat-card green">
+            <div class="stat-icon"><i class="fa-solid fa-check-to-slot"></i></div>
+            <div><span>Approved Penalties</span><h3 id="penApprovedCount">0</h3></div>
+          </div>
+          <div class="stat-card red">
+            <div class="stat-icon"><i class="fa-solid fa-repeat"></i></div>
+            <div><span>Repeat Offenders</span><h3 id="penRepeatCount">0</h3></div>
+          </div>
+          <div class="stat-card blue">
+            <div class="stat-icon"><i class="fa-solid fa-indian-rupee-sign"></i></div>
+            <div><span>Total Approved Amount</span><h3 id="penTotalAmount">₹0</h3></div>
+          </div>
+        </div>
+
+        <div id="adminManualPenaltyCard" class="card-box form-pad hidden" style="margin-bottom: 20px;">
+          <h3><i class="fa-solid fa-file-circle-plus"></i> Log Manual Penalty (Pending Review)</h3>
+          <form id="manualPenaltyForm" class="member-form" style="margin-top: 14px;">
+            <input type="text" id="mpEmpCode" placeholder="Employee ID" required />
+            <select id="mpCategory">
+              <option value="late">Late Coming</option>
+              <option value="helmet">Helmet Violation</option>
+              <option value="seatbelt">Seat Belt Violation</option>
+              <option value="other">Other Policy Violation</option>
+            </select>
+            <input type="number" id="mpAmount" placeholder="Penalty Amount" min="0" required />
+            <input type="text" id="mpReason" placeholder="Reason / Details" required />
+            <button type="submit" class="btn-primary"><i class="fa-solid fa-plus"></i> Create Penalty</button>
+          </form>
+        </div>
+
+        <div class="card-box">
+          <div class="toolbar">
+            <h3><i class="fa-solid fa-scale-balanced"></i> Violation &amp; Penalty Records (Admin Review Required)</h3>
+            <div class="toolbar-actions">
+              <select id="penFilterStatus" class="select-sm">
+                <option value="">All Statuses</option>
+                <option value="pending">Pending Review</option>
+                <option value="approved">Approved</option>
+                <option value="adjusted">Adjusted</option>
+                <option value="waived">Waived</option>
+              </select>
+              <select id="penFilterCategory" class="select-sm">
+                <option value="">All Categories</option>
+                <option value="late">Late Coming</option>
+                <option value="helmet">Helmet Violation</option>
+                <option value="seatbelt">Seat Belt Violation</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Employee</th>
+                  <th>Category</th>
+                  <th>Reason &amp; Repeat Count</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Reviewed By</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="penaltiesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 4: EMPLOYEES & USERS ================= -->
+      <section id="membersTab" class="tab-section">
+        <div class="card-box form-pad" style="margin-bottom: 20px;">
+          <h2><i class="fa-solid fa-user-plus"></i> Add New Employee</h2>
+          <p class="sub-text">Register employees and optionally generate their portal login account</p>
+
+          <form id="addMemberForm" class="member-form">
+            <input type="text" id="memId" placeholder="Employee ID (e.g. 106)" required />
+            <input type="text" id="memName" placeholder="Full Name" required />
+            <input type="text" id="memDept" placeholder="Department (e.g. Sales)" required />
+            <input type="text" id="memDesig" placeholder="Designation (e.g. Analyst)" />
+            <input type="text" id="memPhone" placeholder="Phone (+91...)" />
+            <input type="email" id="memEmail" placeholder="Email Address" />
+            <label class="checkbox-pill">
+              <input type="checkbox" id="memCreateLogin" checked />
+              <span>Create Employee Login Account</span>
+            </label>
+            <input type="password" id="memLoginPass" placeholder="Login Password (default: Employee@123)" />
+            <button type="submit" class="btn-primary">
+              <i class="fa-solid fa-plus"></i> Add Employee
+            </button>
+          </form>
+
+          <div class="table-wrap" style="margin-top: 24px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Employee ID</th>
+                  <th>Name</th>
+                  <th>Department</th>
+                  <th>Designation</th>
+                  <th>Contact</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="membersListBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Portal User Accounts -->
+        <div class="card-box form-pad">
+          <h2><i class="fa-solid fa-user-shield"></i> Portal User Accounts &amp; Roles</h2>
+          <p class="sub-text">Create Admin, Security Guard, or Employee logins and control account access</p>
+
+          <form id="createUserForm" class="member-form" style="margin-bottom: 20px;">
+            <input type="text" id="uUsername" placeholder="Username (e.g. guard2)" required />
+            <input type="email" id="uEmail" placeholder="Email" required />
+            <input type="text" id="uFullName" placeholder="Full Name" required />
+            <select id="uRole">
+              <option value="employee">Employee</option>
+              <option value="guard">Security Guard</option>
+              <option value="admin">Admin</option>
+              <option value="super_admin">Super Admin</option>
+            </select>
+            <input type="text" id="uEmpCode" placeholder="Linked Emp ID (if Employee)" />
+            <input type="password" id="uPassword" placeholder="Password (min 6 chars)" required />
+            <button type="submit" class="btn-primary"><i class="fa-solid fa-user-check"></i> Create Account</button>
+          </form>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Username</th>
+                  <th>Full Name</th>
+                  <th>Role</th>
+                  <th>Linked Emp ID</th>
+                  <th>Last Login</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="usersTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 5: REPORTS & EXPORT ================= -->
+      <section id="reportTab" class="tab-section">
+        <div class="card-box form-pad" style="margin-bottom: 20px;">
+          <div class="toolbar" style="padding: 0 0 16px; border-bottom: 1px solid var(--border);">
+            <div>
+              <h3><i class="fa-solid fa-file-chart-column"></i> Smart Reports Center</h3>
+              <p class="sub-text" style="margin-bottom: 0;">Filter Daily, Weekly, Monthly, or Custom ranges and export to Excel, PDF, or Print</p>
+            </div>
+            <div class="toolbar-actions no-print">
+              <button id="exportReportExcelBtn" class="btn-success-sm" type="button">
+                <i class="fa-solid fa-file-excel"></i> Export Excel
+              </button>
+              <button id="exportReportPdfBtn" class="btn-primary" type="button">
+                <i class="fa-solid fa-file-pdf"></i> Export PDF
+              </button>
+              <button id="printReportBtn" class="btn-outline-sm" type="button">
+                <i class="fa-solid fa-print"></i> Print Report
+              </button>
+            </div>
+          </div>
+
+          <div class="report-filters no-print">
+            <select id="repKind" class="select-sm">
+              <option value="attendance">Attendance Report</option>
+              <option value="safety">Vehicle &amp; Safety Report</option>
+            </select>
+            <select id="repPeriod" class="select-sm">
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly" selected>Monthly</option>
+              <option value="custom">Custom Range</option>
+            </select>
+            <input type="date" id="repFrom" class="select-sm" />
+            <input type="date" id="repTo" class="select-sm" />
+            <select id="repStatusFilter" class="select-sm">
+              <option value="">All Statuses</option>
+              <option value="P">Present Only</option>
+              <option value="A">Absent Only</option>
+              <option value="L">Late Only</option>
+            </select>
+            <input type="text" id="repSearch" class="select-sm" placeholder="Search employee or vehicle..." />
+            <button id="runReportBtn" class="btn-primary" type="button">
+              <i class="fa-solid fa-filter"></i> Apply Filters
+            </button>
+          </div>
+        </div>
+
+        <div class="card-box" id="printableReportArea">
+          <div class="toolbar">
+            <h3 id="reportSectionTitle">Monthly Attendance Summary</h3>
+            <span id="reportRangeLabel" class="muted-sm"></span>
+          </div>
+          <div class="table-wrap">
+            <table id="reportMainTable">
+              <thead id="reportTableHead"></thead>
+              <tbody id="reportTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 6: SETTINGS, AUDIT & BACKUPS ================= -->
+      <section id="settingsTab" class="tab-section">
+        <div class="settings-grid">
+          <form id="settingsForm" class="card-box form-pad">
+            <h2><i class="fa-solid fa-sliders"></i> Office Timings, Network &amp; Penalty Rules</h2>
+            <p class="sub-text">Configure shift rules, server-side authorized Wi-Fi IP ranges, and penalty amounts</p>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label>Company Name</label>
+                <input type="text" id="setCompanyName" required />
+              </div>
+              <div class="form-group">
+                <label>Timezone</label>
+                <input type="text" id="setTimezone" placeholder="Asia/Kolkata" required />
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label>Office Start Time</label>
+                <input type="time" id="setStartTime" required />
+              </div>
+              <div class="form-group">
+                <label>Office End Time</label>
+                <input type="time" id="setEndTime" required />
+              </div>
+              <div class="form-group">
+                <label>Grace Period (Minutes)</label>
+                <input type="number" id="setGraceMin" min="0" max="180" required />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label>Authorized Office Wi-Fi Label</label>
+                <input type="text" id="setWifiLabel" />
+              </div>
+              <div class="form-group">
+                <label>Server Network Verification</label>
+                <label class="checkbox-pill" style="margin-top: 4px;">
+                  <input type="checkbox" id="setEnforceNet" />
+                  <span>Enforce Office IP/Subnet for Check-In</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="card-head-row" style="margin-bottom: 6px;">
+                <label>Authorized Office IPs / CIDR Subnets (One per line)</label>
+                <button type="button" id="addMyIpBtn" class="btn-outline-sm">
+                  <i class="fa-solid fa-plus"></i> Add My Current IP (<span id="detectedIpLabel">...</span>)
+                </button>
+              </div>
+              <textarea id="setAuthorizedIps" rows="3" placeholder="127.0.0.1/32&#10;192.168.1.0/24"></textarea>
+            </div>
+
+            <div class="form-row-4">
+              <div class="form-group">
+                <label>Currency</label>
+                <input type="text" id="setCurrency" maxlength="5" />
+              </div>
+              <div class="form-group">
+                <label>Late Penalty</label>
+                <input type="number" id="setLatePenalty" min="0" />
+              </div>
+              <div class="form-group">
+                <label>Helmet Penalty</label>
+                <input type="number" id="setHelmetPenalty" min="0" />
+              </div>
+              <div class="form-group">
+                <label>Seat Belt Penalty</label>
+                <input type="number" id="setSeatbeltPenalty" min="0" />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label>Repeat Violation Escalation Threshold</label>
+                <input type="number" id="setRepeatThreshold" min="1" max="20" />
+              </div>
+              <div class="form-group">
+                <label>Outbound Webhook URL (Future Email/WhatsApp)</label>
+                <input type="url" id="setWebhookUrl" placeholder="https://your-webhook-endpoint..." />
+              </div>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom: 16px;">
+              <label class="checkbox-pill">
+                <input type="checkbox" id="setEmailEnabled" />
+                <span>Enable Email Alerts (SMTP Ready)</span>
+              </label>
+              <label class="checkbox-pill">
+                <input type="checkbox" id="setWhatsappEnabled" />
+                <span>Enable WhatsApp Alerts (API Ready)</span>
+              </label>
+            </div>
+
+            <button type="submit" class="btn-primary">
+              <i class="fa-solid fa-floppy-disk"></i> Save Configuration
+            </button>
+          </form>
+
+          <!-- Backups & Audit Logs -->
+          <div class="settings-side">
+            <div class="card-box form-pad" style="margin-bottom: 20px;">
+              <div class="card-head-row">
+                <h3><i class="fa-solid fa-cloud-arrow-down"></i> Database Backups</h3>
+                <button id="createBackupBtn" class="btn-success-sm" type="button">
+                  <i class="fa-solid fa-plus"></i> Create Backup
+                </button>
+              </div>
+              <p class="sub-text">Automated daily snapshots + on-demand downloadable JSON backups</p>
+              <div id="backupsList" class="backup-list"></div>
+            </div>
+
+            <div class="card-box form-pad">
+              <h3><i class="fa-solid fa-list-check"></i> Recent Security Audit Logs</h3>
+              <div id="auditLogsList" class="audit-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ================= NOTIFICATION DRAWER ================= -->
+  <aside id="notifDrawer" class="drawer hidden">
+    <div class="drawer-header">
+      <h3><i class="fa-solid fa-bell"></i> Notifications</h3>
+      <div class="drawer-actions">
+        <button id="markAllNotifsReadBtn" class="btn-outline-sm" type="button">Mark All Read</button>
+        <button id="closeNotifDrawerBtn" class="icon-btn" type="button"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
+    <div id="notifDrawerBody" class="drawer-body"></div>
+  </aside>
+
+  <!-- ================= PENALTY REVIEW / PASSWORD MODAL ================= -->
+  <div id="modalOverlay" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalTitle">Modal</h3>
+        <button id="closeModalBtn" class="icon-btn" type="button"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>

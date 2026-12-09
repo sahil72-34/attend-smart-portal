@@ -1,0 +1,222 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const { get, all, run, insert } = require('../db');
+const { authenticate, requireRole } = require('../middleware/auth');
+const { logAudit } = require('../services/audit');
+
+const router = express.Router();
+
+router.get('/', authenticate, async (req, res) => {
+  try {
+    if (req.user.role === 'employee') {
+      if (!req.user.employee_code) return res.json({ employees: [] });
+      const emp = await get('SELECT * FROM employees WHERE emp_code = ?', [req.user.employee_code]);
+      return res.json({ employees: emp ? [emp] : [] });
+    }
+
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const includeInactive = req.query.include_inactive === '1';
+    let rows = await all(
+      includeInactive
+        ? 'SELECT * FROM employees ORDER BY emp_code ASC'
+        : 'SELECT * FROM employees WHERE is_active = 1 ORDER BY emp_code ASC'
+    );
+
+    if (q) {
+      rows = rows.filter(
+        (e) =>
+          e.emp_code.toLowerCase().includes(q) ||
+          e.name.toLowerCase().includes(q) ||
+          e.department.toLowerCase().includes(q) ||
+          (e.designation || '').toLowerCase().includes(q)
+      );
+    }
+    res.json({ employees: rows });
+  } catch (err) {
+    console.error('[List Employees Error]', err);
+    res.status(500).json({ error: 'Failed to fetch employees.' });
+  }
+});
+
+router.post('/', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const empCode = String(req.body.emp_code || req.body.id || '').trim();
+    const name = String(req.body.name || '').trim();
+    const department = String(req.body.department || req.body.dept || '').trim();
+    const designation = String(req.body.designation || 'Staff').trim();
+    const phone = String(req.body.phone || '').trim();
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const createLogin = Boolean(req.body.create_login);
+    const loginPassword = String(req.body.password || 'Employee@123');
+
+    if (!empCode || !name || !department) {
+      return res.status(400).json({ error: 'Employee ID, Name, and Department are required.' });
+    }
+
+    const existing = await get('SELECT id FROM employees WHERE LOWER(emp_code) = LOWER(?)', [empCode]);
+    if (existing) {
+      return res.status(409).json({ error: `Employee ID ${empCode} already exists.` });
+    }
+
+    await insert(
+      `INSERT INTO employees (emp_code, name, department, designation, phone, email)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [empCode, name, department, designation, phone, email]
+    );
+
+    let loginInfo = null;
+    if (createLogin) {
+      const username = `emp${empCode}`.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
+      const userEmail = email || `${username}@attendx.local`;
+      const existingUser = await get(
+        'SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)',
+        [username, userEmail]
+      );
+      if (!existingUser) {
+        const hash = await bcrypt.hash(loginPassword, 10);
+        await insert(
+          `INSERT INTO users (username, email, password_hash, role, full_name, employee_code)
+           VALUES (?, ?, ?, 'employee', ?, ?)`,
+          [username, userEmail, hash, name, empCode]
+        );
+        loginInfo = { username, email: userEmail };
+      }
+    }
+
+    await logAudit({
+      req,
+      action: 'EMPLOYEE_CREATED',
+      entityType: 'employee',
+      entityId: empCode,
+      details: `Added ${name} (${department})`
+    });
+
+    const employee = await get('SELECT * FROM employees WHERE emp_code = ?', [empCode]);
+    res.status(201).json({ employee, loginInfo });
+  } catch (err) {
+    console.error('[Create Employee Error]', err);
+    res.status(500).json({ error: 'Failed to create employee.' });
+  }
+});
+
+router.put('/:code', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const code = String(req.params.code).trim();
+    const existing = await get('SELECT * FROM employees WHERE emp_code = ?', [code]);
+    if (!existing) return res.status(404).json({ error: 'Employee not found.' });
+
+    const name = req.body.name !== undefined ? String(req.body.name).trim() : existing.name;
+    const department = req.body.department !== undefined ? String(req.body.department).trim() : existing.department;
+    const designation = req.body.designation !== undefined ? String(req.body.designation).trim() : existing.designation;
+    const phone = req.body.phone !== undefined ? String(req.body.phone).trim() : existing.phone;
+    const email = req.body.email !== undefined ? String(req.body.email).trim().toLowerCase() : existing.email;
+    const isActive = req.body.is_active !== undefined ? (req.body.is_active ? 1 : 0) : existing.is_active;
+
+    await run(
+      `UPDATE employees
+       SET name = ?, department = ?, designation = ?, phone = ?, email = ?, is_active = ?
+       WHERE emp_code = ?`,
+      [name, department, designation, phone, email, isActive, code]
+    );
+
+    await logAudit({
+      req,
+      action: 'EMPLOYEE_UPDATED',
+      entityType: 'employee',
+      entityId: code,
+      details: `Updated ${name}`
+    });
+
+    const updated = await get('SELECT * FROM employees WHERE emp_code = ?', [code]);
+    res.json({ employee: updated });
+  } catch (err) {
+    console.error('[Update Employee Error]', err);
+    res.status(500).json({ error: 'Failed to update employee.' });
+  }
+});
+
+router.delete('/:code', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const code = String(req.params.code).trim();
+    const existing = await get('SELECT * FROM employees WHERE emp_code = ?', [code]);
+    if (!existing) return res.status(404).json({ error: 'Employee not found.' });
+
+    // Soft-deactivate to preserve historical attendance, safety & penalty records
+    await run('UPDATE employees SET is_active = 0 WHERE emp_code = ?', [code]);
+    await run('UPDATE users SET is_active = 0 WHERE employee_code = ?', [code]);
+
+    await logAudit({
+      req,
+      action: 'EMPLOYEE_DEACTIVATED',
+      entityType: 'employee',
+      entityId: code,
+      details: `Deactivated ${existing.name}`
+    });
+
+    res.json({ ok: true, message: `${existing.name} removed from active register.` });
+  } catch (err) {
+    console.error('[Delete Employee Error]', err);
+    res.status(500).json({ error: 'Failed to remove employee.' });
+  }
+});
+
+/**
+ * Safely imports legacy localStorage members & records without deleting or overwriting DB data.
+ */
+router.post('/migrate-local', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+  try {
+    const members = Array.isArray(req.body.members) ? req.body.members : [];
+    const records = req.body.records && typeof req.body.records === 'object' ? req.body.records : {};
+    let importedMembers = 0;
+    let importedRecords = 0;
+
+    for (const m of members) {
+      const code = String(m.id || '').trim();
+      const name = String(m.name || '').trim();
+      const dept = String(m.dept || 'General').trim();
+      if (!code || !name) continue;
+
+      const exists = await get('SELECT id FROM employees WHERE emp_code = ?', [code]);
+      if (!exists) {
+        await insert(
+          'INSERT INTO employees (emp_code, name, department) VALUES (?, ?, ?)',
+          [code, name, dept]
+        );
+        importedMembers += 1;
+      }
+    }
+
+    for (const [dateStr, dayLog] of Object.entries(records)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !dayLog || typeof dayLog !== 'object') continue;
+      for (const [empCode, st] of Object.entries(dayLog)) {
+        if (!['P', 'A', 'L'].includes(st)) continue;
+        const emp = await get('SELECT emp_code FROM employees WHERE emp_code = ?', [empCode]);
+        if (!emp) continue;
+        const exists = await get('SELECT id FROM attendance WHERE employee_code = ? AND date = ?', [empCode, dateStr]);
+        if (!exists) {
+          await insert(
+            `INSERT INTO attendance (employee_code, date, status, marked_by, notes)
+             VALUES (?, ?, ?, 'legacy_import', 'Migrated from browser localStorage')`,
+            [empCode, dateStr, st]
+          );
+          importedRecords += 1;
+        }
+      }
+    }
+
+    await logAudit({
+      req,
+      action: 'LEGACY_DATA_MIGRATED',
+      entityType: 'system',
+      entityId: 'localStorage',
+      details: `Imported ${importedMembers} employees and ${importedRecords} attendance rows`
+    });
+
+    res.json({ ok: true, importedMembers, importedRecords });
+  } catch (err) {
+    console.error('[Legacy Migration Error]', err);
+    res.status(500).json({ error: 'Migration failed.' });
+  }
+});
+
+module.exports = router;

@@ -1,0 +1,164 @@
+const bcrypt = require('bcryptjs');
+const { get, run, insert } = require('./index');
+
+const ROLE_DEFINITIONS = [
+  {
+    role: 'super_admin',
+    label: 'Super Admin',
+    description: 'Full platform governance, backups, audit logs, and user role administration',
+    permissions: [
+      'attendance:read', 'attendance:write', 'attendance:checkin',
+      'employees:read', 'employees:write',
+      'vehicles:read', 'vehicles:write',
+      'safety:read', 'safety:verify',
+      'penalties:read', 'penalties:manage', 'penalties:approve',
+      'reports:read', 'reports:export',
+      'settings:read', 'settings:write',
+      'users:manage', 'backups:manage', 'audit:read'
+    ]
+  },
+  {
+    role: 'admin',
+    label: 'Admin',
+    description: 'Manage employees, office timings, network rules, safety monitoring, penalties, and reports',
+    permissions: [
+      'attendance:read', 'attendance:write', 'attendance:checkin',
+      'employees:read', 'employees:write',
+      'vehicles:read', 'vehicles:write',
+      'safety:read', 'safety:verify',
+      'penalties:read', 'penalties:manage', 'penalties:approve',
+      'reports:read', 'reports:export',
+      'settings:read', 'settings:write',
+      'audit:read', 'backups:manage'
+    ]
+  },
+  {
+    role: 'guard',
+    label: 'Security Guard',
+    description: 'Search employees & vehicles, verify helmet & seat belt compliance, log safety violations',
+    permissions: [
+      'employees:read',
+      'vehicles:read', 'vehicles:write',
+      'safety:read', 'safety:verify'
+    ]
+  },
+  {
+    role: 'employee',
+    label: 'Employee',
+    description: 'Self check-in/out on authorized office network, view attendance, safety & penalty records',
+    permissions: [
+      'attendance:self', 'attendance:checkin',
+      'vehicles:self', 'safety:self', 'penalties:self'
+    ]
+  }
+];
+
+async function seedDatabase() {
+  for (const r of ROLE_DEFINITIONS) {
+    await run(
+      `INSERT INTO roles_permissions (role, label, description, permissions_json)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (role) DO NOTHING`,
+      [r.role, r.label, r.description, JSON.stringify(r.permissions)]
+    );
+  }
+
+  const existingSettings = await get('SELECT id FROM office_settings WHERE id = 1');
+  if (!existingSettings) {
+    await run(
+      `INSERT INTO office_settings (
+        id, company_name, office_start_time, office_end_time, grace_period_minutes,
+        timezone, office_wifi_label, authorized_ips, enforce_office_network,
+        currency_symbol, late_penalty_amount, helmet_penalty_amount,
+        seatbelt_penalty_amount, repeat_violation_threshold
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        'AttendX Technologies',
+        '09:00',
+        '18:00',
+        10,
+        process.env.OFFICE_TIMEZONE || 'Asia/Kolkata',
+        'AttendX-Office-WiFi',
+        JSON.stringify(['127.0.0.1/32', '::1/128', '192.168.0.0/16', '10.0.0.0/8']),
+        1,
+        '₹',
+        200,
+        500,
+        500,
+        3
+      ]
+    );
+  }
+
+  // Preserve original AttendX demo employees if employees table is empty
+  const empCountRow = await get('SELECT COUNT(*) AS cnt FROM employees');
+  const empCount = Number(empCountRow?.cnt || 0);
+  const defaultEmployees = [
+    { code: '101', name: 'Aarav Sharma', dept: 'Sales', desig: 'Sales Executive', phone: '+91-9876543101', email: 'aarav@attendx.local' },
+    { code: '102', name: 'Priya Patel', dept: 'Accounts', desig: 'Senior Accountant', phone: '+91-9876543102', email: 'priya@attendx.local' },
+    { code: '103', name: 'Rohan Verma', dept: 'Operations', desig: 'Operations Lead', phone: '+91-9876543103', email: 'rohan@attendx.local' },
+    { code: '104', name: 'Sneha Joshi', dept: 'Support', desig: 'Support Specialist', phone: '+91-9876543104', email: 'sneha@attendx.local' },
+    { code: '105', name: 'Karan Mehta', dept: 'Logistics', desig: 'Fleet Coordinator', phone: '+91-9876543105', email: 'karan@attendx.local' }
+  ];
+
+  if (empCount === 0) {
+    for (const emp of defaultEmployees) {
+      await insert(
+        `INSERT INTO employees (emp_code, name, department, designation, phone, email)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (emp_code) DO NOTHING`,
+        [emp.code, emp.name, emp.dept, emp.desig, emp.phone, emp.email]
+      );
+    }
+  }
+
+  // Seed initial users if users table is empty
+  const userCountRow = await get('SELECT COUNT(*) AS cnt FROM users');
+  const userCount = Number(userCountRow?.cnt || 0);
+  if (userCount === 0) {
+    const adminHash = await bcrypt.hash('Admin@123', 10);
+    const superHash = await bcrypt.hash('SuperAdmin@123', 10);
+    const guardHash = await bcrypt.hash('Guard@123', 10);
+    const empHash = await bcrypt.hash('Employee@123', 10);
+
+    const initialUsers = [
+      { username: 'superadmin', email: 'superadmin@attendx.local', hash: superHash, role: 'super_admin', name: 'Vikram Singhania', empCode: null },
+      { username: 'admin', email: 'admin@attendx.local', hash: adminHash, role: 'admin', name: 'Ananya Kapoor', empCode: null },
+      { username: 'guard1', email: 'guard1@attendx.local', hash: guardHash, role: 'guard', name: 'Rajesh Kumar (Gate-1)', empCode: null },
+      { username: 'emp101', email: 'aarav@attendx.local', hash: empHash, role: 'employee', name: 'Aarav Sharma', empCode: '101' },
+      { username: 'emp102', email: 'priya@attendx.local', hash: empHash, role: 'employee', name: 'Priya Patel', empCode: '102' },
+      { username: 'emp103', email: 'rohan@attendx.local', hash: empHash, role: 'employee', name: 'Rohan Verma', empCode: '103' }
+    ];
+
+    for (const u of initialUsers) {
+      await insert(
+        `INSERT INTO users (username, email, password_hash, role, full_name, employee_code)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (username) DO NOTHING`,
+        [u.username, u.email, u.hash, u.role, u.name, u.empCode]
+      );
+    }
+  }
+
+  // Seed initial vehicles if vehicles table is empty
+  const vehCountRow = await get('SELECT COUNT(*) AS cnt FROM vehicles');
+  if (Number(vehCountRow?.cnt || 0) === 0) {
+    const defaultVehicles = [
+      { code: '101', type: 'bike', num: 'MH12AB1011', model: 'Honda Activa 6G', color: 'Matte Grey' },
+      { code: '102', type: 'car', num: 'MH12CD2022', model: 'Hyundai i20', color: 'White' },
+      { code: '103', type: 'bike', num: 'MH14EF3033', model: 'Royal Enfield Classic', color: 'Black' },
+      { code: '104', type: 'car', num: 'MH12GH4044', model: 'Maruti Swift', color: 'Blue' },
+      { code: '105', type: 'other', num: 'MH12JK5055', model: 'Ather 450X EV', color: 'Green' }
+    ];
+    for (const v of defaultVehicles) {
+      await insert(
+        `INSERT INTO vehicles (employee_code, vehicle_type, vehicle_number, model_name, color)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (vehicle_number) DO NOTHING`,
+        [v.code, v.type, v.num, v.model, v.color]
+      );
+    }
+  }
+}
+
+module.exports = { seedDatabase, ROLE_DEFINITIONS };
