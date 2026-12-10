@@ -504,23 +504,22 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
     const existing = await get('SELECT * FROM attendance WHERE employee_code = ? AND date = ?', [employeeCode, date]);
     let attendanceId;
     if (existing) {
+      const nextCheckInHhmm = isCheckInStatus ? (existing.check_in_hhmm || nowParts.hhmm) : existing.check_in_hhmm;
+      const nextCheckInTime = isCheckInStatus ? (existing.check_in_time || nowIso) : existing.check_in_time;
+      const nextNotes = notes || existing.notes || '';
       await run(
         `UPDATE attendance
-         SET status = ?, marked_time = ?,
-             check_in_hhmm = CASE WHEN ? = 1 THEN COALESCE(check_in_hhmm, ?) ELSE check_in_hhmm END,
-             check_in_time = CASE WHEN ? = 1 THEN COALESCE(check_in_time, ?) ELSE check_in_time END,
-             late_minutes = ?, marked_by = ?, notes = COALESCE(NULLIF(?, ''), notes), updated_at = ?
+         SET status = ?, marked_time = ?, check_in_hhmm = ?, check_in_time = ?,
+             late_minutes = ?, marked_by = ?, notes = ?, updated_at = ?
          WHERE id = ?`,
         [
           status,
           nowParts.hhmm,
-          isCheckInStatus ? 1 : 0,
-          nowParts.hhmm,
-          isCheckInStatus ? 1 : 0,
-          nowIso,
+          nextCheckInHhmm,
+          nextCheckInTime,
           evalLate.lateMinutes,
           req.user.username,
-          notes,
+          nextNotes,
           nowIso,
           existing.id
         ]
