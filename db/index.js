@@ -2,7 +2,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const USE_POSTGRES = Boolean(process.env.DATABASE_URL);
+const POSTGRES_CONN_STR =
+  process.env.DATABASE_URL ||
+  process.env.POSTGRES_URL ||
+  process.env.POSTGRES_PRISMA_URL ||
+  process.env.NEON_DATABASE_URL ||
+  '';
+const USE_POSTGRES = Boolean(POSTGRES_CONN_STR);
 let sqliteDb = null;
 let pgPool = null;
 
@@ -34,7 +40,7 @@ function initConnection() {
     if (!pgPool) {
       const { Pool } = require('pg');
       pgPool = new Pool({
-        connectionString: process.env.DATABASE_URL,
+        connectionString: POSTGRES_CONN_STR,
         ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
         max: 15,
         idleTimeoutMillis: 30000

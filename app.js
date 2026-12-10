@@ -58,6 +58,7 @@ function ensureInitialized() {
 }
 
 app.use('/api', async (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   try {
     await ensureInitialized();
     next();

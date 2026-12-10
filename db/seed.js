@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { get, run, insert } = require('./index');
+const { get, all, run, insert } = require('./index');
 
 const ROLE_DEFINITIONS = [
   {
@@ -112,22 +112,63 @@ async function seedDatabase() {
     }
   }
 
+  // Company Employees (always ensured by emp_code without overwriting existing edits)
+  const companyEmployees = [
+    { code: '106', name: 'Dhanashree', dept: 'General', desig: 'Employee', email: 'dhanashree@attendx.local' },
+    { code: '107', name: 'Disha', dept: 'General', desig: 'Employee', email: 'disha@attendx.local' },
+    { code: '108', name: 'Manav', dept: 'General', desig: 'Employee', email: 'manav@attendx.local' },
+    { code: '109', name: 'Dhyan', dept: 'General', desig: 'Employee', email: 'dhyan@attendx.local' },
+    { code: '110', name: 'Mayur', dept: 'General', desig: 'Employee', email: 'mayur@attendx.local' },
+    { code: '111', name: 'Chandresh', dept: 'General', desig: 'Employee', email: 'chandresh@attendx.local' },
+    { code: '112', name: 'Aastha', dept: 'General', desig: 'Employee', email: 'aastha@attendx.local' },
+    { code: '113', name: 'Mudra', dept: 'General', desig: 'Employee', email: 'mudra@attendx.local' },
+    { code: '114', name: 'Aneri', dept: 'General', desig: 'Employee', email: 'aneri@attendx.local' },
+    { code: '115', name: 'Hamza', dept: 'General', desig: 'Employee', email: 'hamza@attendx.local' },
+    { code: '116', name: 'Pratibha', dept: 'General', desig: 'Employee', email: 'pratibha@attendx.local' },
+    { code: '117', name: 'Priti', dept: 'General', desig: 'Employee', email: 'priti@attendx.local' },
+    { code: '118', name: 'Janvi', dept: 'General', desig: 'Employee', email: 'janvi@attendx.local' },
+    { code: '119', name: 'Hemant', dept: 'General', desig: 'Employee', email: 'hemant@attendx.local' },
+    { code: '120', name: 'Ankit', dept: 'General', desig: 'Employee', email: 'ankit@attendx.local' },
+    { code: '121', name: 'Mehul', dept: 'General', desig: 'Employee', email: 'mehul@attendx.local' },
+    { code: '122', name: 'Manali', dept: 'General', desig: 'Employee', email: 'manali@attendx.local' },
+    { code: '123', name: 'Shreya', dept: 'General', desig: 'Employee', email: 'shreya@attendx.local' }
+  ];
+
+  const existingEmpRows = await all('SELECT emp_code FROM employees');
+  const existingEmpCodes = new Set(existingEmpRows.map((r) => r.emp_code));
+  for (const emp of companyEmployees) {
+    if (!existingEmpCodes.has(emp.code)) {
+      await insert(
+        `INSERT INTO employees (emp_code, name, department, designation, phone, email)
+         VALUES (?, ?, ?, ?, '', ?)
+         ON CONFLICT (emp_code) DO NOTHING`,
+        [emp.code, emp.name, emp.dept, emp.desig, emp.email]
+      );
+    }
+  }
+
   // Seed initial users if users table is empty
-  const userCountRow = await get('SELECT COUNT(*) AS cnt FROM users');
-  const userCount = Number(userCountRow?.cnt || 0);
-  if (userCount === 0) {
+  const existingUserRows = await all('SELECT username FROM users');
+  const existingUsernames = new Set(existingUserRows.map((r) => r.username.toLowerCase()));
+  let empHash = null;
+  const getEmpHash = async () => {
+    if (!empHash) empHash = await bcrypt.hash('Employee@123', 10);
+    return empHash;
+  };
+
+  if (existingUsernames.size === 0) {
     const adminHash = await bcrypt.hash('Admin@123', 10);
     const superHash = await bcrypt.hash('SuperAdmin@123', 10);
     const guardHash = await bcrypt.hash('Guard@123', 10);
-    const empHash = await bcrypt.hash('Employee@123', 10);
+    const baseEmpHash = await getEmpHash();
 
     const initialUsers = [
       { username: 'superadmin', email: 'superadmin@attendx.local', hash: superHash, role: 'super_admin', name: 'Vikram Singhania', empCode: null },
       { username: 'admin', email: 'admin@attendx.local', hash: adminHash, role: 'admin', name: 'Ananya Kapoor', empCode: null },
       { username: 'guard1', email: 'guard1@attendx.local', hash: guardHash, role: 'guard', name: 'Rajesh Kumar (Gate-1)', empCode: null },
-      { username: 'emp101', email: 'aarav@attendx.local', hash: empHash, role: 'employee', name: 'Aarav Sharma', empCode: '101' },
-      { username: 'emp102', email: 'priya@attendx.local', hash: empHash, role: 'employee', name: 'Priya Patel', empCode: '102' },
-      { username: 'emp103', email: 'rohan@attendx.local', hash: empHash, role: 'employee', name: 'Rohan Verma', empCode: '103' }
+      { username: 'emp101', email: 'aarav@attendx.local', hash: baseEmpHash, role: 'employee', name: 'Aarav Sharma', empCode: '101' },
+      { username: 'emp102', email: 'priya@attendx.local', hash: baseEmpHash, role: 'employee', name: 'Priya Patel', empCode: '102' },
+      { username: 'emp103', email: 'rohan@attendx.local', hash: baseEmpHash, role: 'employee', name: 'Rohan Verma', empCode: '103' }
     ];
 
     for (const u of initialUsers) {
@@ -137,6 +178,21 @@ async function seedDatabase() {
          ON CONFLICT (username) DO NOTHING`,
         [u.username, u.email, u.hash, u.role, u.name, u.empCode]
       );
+      existingUsernames.add(u.username.toLowerCase());
+    }
+  }
+
+  for (const emp of companyEmployees) {
+    const uname = `emp${emp.code}`;
+    if (!existingUsernames.has(uname)) {
+      const existsUser = await get('SELECT id FROM users WHERE username = ? OR email = ?', [uname, emp.email]);
+      if (!existsUser) {
+        await insert(
+          `INSERT INTO users (username, email, password_hash, role, full_name, employee_code)
+           VALUES (?, ?, ?, 'employee', ?, ?)`,
+          [uname, emp.email, await getEmpHash(), emp.name, emp.code]
+        );
+      }
     }
   }
 
