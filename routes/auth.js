@@ -178,8 +178,8 @@ router.post('/change-password', authenticate, async (req, res) => {
   }
 });
 
-// User Account Management (Admin / Super Admin)
-router.get('/users', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+// User Account Management (Admin / Super Admin / HR)
+router.get('/users', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const rows = await all(
       `SELECT id, username, email, role, full_name, employee_code, is_active, last_login, created_at
@@ -192,7 +192,7 @@ router.get('/users', authenticate, requireRole('admin', 'super_admin'), async (r
   }
 });
 
-router.post('/users', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.post('/users', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const username = String(req.body.username || '').trim();
     const email = String(req.body.email || '').trim().toLowerCase();
@@ -208,8 +208,10 @@ router.post('/users', authenticate, requireRole('admin', 'super_admin'), async (
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
     const allowedRoles = req.user.role === 'super_admin'
-      ? ['super_admin', 'admin', 'guard', 'employee']
-      : ['admin', 'guard', 'employee'];
+      ? ['super_admin', 'admin', 'hr', 'guard', 'employee']
+      : req.user.role === 'admin'
+        ? ['admin', 'hr', 'guard', 'employee']
+        : ['guard', 'employee'];
     if (!allowedRoles.includes(role)) {
       return res.status(403).json({ error: 'You cannot assign that role.' });
     }

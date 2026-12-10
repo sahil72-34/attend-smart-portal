@@ -3,6 +3,7 @@ const { get, all, run, insert } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { getPartsInTimezone } = require('../utils/time');
 const { createNotification } = require('../services/notifier');
+const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
 
 const router = express.Router();
@@ -121,7 +122,7 @@ router.delete('/vehicles/:id', authenticate, requireRole('admin', 'super_admin')
 });
 
 // ==================== GUARD LOOKUP ====================
-router.get('/lookup', authenticate, requireRole('guard', 'admin', 'super_admin'), async (req, res) => {
+router.get('/lookup', authenticate, requireRole('guard', 'admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const q = String(req.query.q || '').trim().toLowerCase();
     const employees = await all('SELECT * FROM employees WHERE is_active = 1 ORDER BY emp_code ASC');
@@ -317,57 +318,22 @@ router.post('/verify', authenticate, requireRole('guard', 'admin', 'super_admin'
     );
 
     let createdPenalty = null;
-    // IMPORTANT: Safety violations do NOT auto-deduct salary; create Pending Admin Review penalty
+    // IMPORTANT: Safety violations do NOT auto-deduct salary; apply 3-tier policy & HR/Admin review
     if (!compliant) {
       const category = checkType === 'seatbelt' ? 'seatbelt' : (checkType === 'helmet' ? 'helmet' : 'other');
-      const priorRow = await get(
-        `SELECT COUNT(*) AS cnt FROM penalties WHERE employee_code = ? AND category IN ('helmet', 'seatbelt', 'other')`,
-        [empCode]
-      );
-      const repeatCount = Number(priorRow?.cnt || 0) + 1;
-      const threshold = Number(settings?.repeat_violation_threshold || 3);
-      const isRepeat = repeatCount >= threshold ? 1 : 0;
       const baseAmount = category === 'seatbelt'
         ? Number(settings?.seatbelt_penalty_amount || 500)
         : Number(settings?.helmet_penalty_amount || 500);
 
-      const penIns = await insert(
-        `INSERT INTO penalties (
-          employee_code, category, reference_type, reference_id, violation_date,
-          amount, status, repeat_count, is_repeat_offender, reason
-        ) VALUES (?, ?, 'safety_verification', ?, ?, ?, 'pending', ?, ?, ?)`,
-        [
-          empCode,
-          category,
-          ins.id,
-          nowParts.dateStr,
-          baseAmount,
-          repeatCount,
-          isRepeat,
-          `${statusLabel} (${vehicleNumber || vehicleType}) verified by ${req.user.full_name}${remarks ? ' - ' + remarks : ''}`
-        ]
-      );
-      createdPenalty = await get('SELECT * FROM penalties WHERE id = ?', [penIns.id]);
-
-      const notifType = checkType === 'helmet'
-        ? 'helmet_not_worn_alert'
-        : (checkType === 'seatbelt' ? 'seatbelt_not_worn_alert' : 'safety_violation_alert');
-
-      await createNotification({
-        employeeCode: empCode,
-        type: notifType,
-        title: `Safety Violation Alert: ${statusLabel}`,
-        message: `${statusLabel} recorded at ${nowParts.hhmm} by ${req.user.full_name}. Pending Admin review.${isRepeat ? ' (Repeat Violation Flagged)' : ''}`,
-        severity: 'danger'
-      });
-
-      await createNotification({
-        targetRole: 'admin',
-        employeeCode: empCode,
-        type: notifType,
-        title: `${statusLabel}: ${emp.name} (${empCode})`,
-        message: `Guard ${req.user.full_name} logged ${statusLabel} for vehicle ${vehicleNumber || 'N/A'}. Awaiting admin penalty review.`,
-        severity: 'danger'
+      createdPenalty = await recordTieredPenaltyAndNotify({
+        employee: emp,
+        category,
+        referenceType: 'safety_verification',
+        referenceId: ins.id,
+        violationDate: nowParts.dateStr,
+        baseAmount,
+        reason: `${statusLabel} (${vehicleNumber || vehicleType}) verified by ${req.user.full_name}${remarks ? ' - ' + remarks : ''}`,
+        settings
       });
     }
 

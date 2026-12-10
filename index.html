@@ -114,13 +114,16 @@
             <button type="button" class="demo-role-btn" data-user="admin" data-pass="Admin@123">
               <i class="fa-solid fa-user-tie"></i> Admin
             </button>
+            <button type="button" class="demo-role-btn" data-user="hr" data-pass="Hr@123">
+              <i class="fa-solid fa-user-check"></i> HR Manager
+            </button>
             <button type="button" class="demo-role-btn" data-user="emp101" data-pass="Employee@123">
               <i class="fa-solid fa-id-badge"></i> Employee
             </button>
             <button type="button" class="demo-role-btn" data-user="guard1" data-pass="Guard@123">
               <i class="fa-solid fa-shield-halved"></i> Guard
             </button>
-            <button type="button" class="demo-role-btn" data-user="superadmin" data-pass="SuperAdmin@123">
+            <button type="button" class="demo-role-btn" data-user="superadmin" data-pass="SuperAdmin@123" style="grid-column: span 2;">
               <i class="fa-solid fa-crown"></i> Super Admin
             </button>
           </div>
@@ -148,33 +151,33 @@
         </div>
 
         <nav class="nav-menu" id="sidebarNav">
-          <button class="nav-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,employee,guard">
+          <button class="nav-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,hr,employee,guard">
             <i class="fa-solid fa-gauge-high"></i>
             <span>Overview</span>
           </button>
-          <button class="nav-btn" data-tab="markTab" data-roles="super_admin,admin,employee">
+          <button class="nav-btn" data-tab="markTab" data-roles="super_admin,admin,hr,employee">
             <i class="fa-solid fa-calendar-check"></i>
             <span>Smart Attendance</span>
           </button>
-          <button class="nav-btn" data-tab="safetyTab" data-roles="super_admin,admin,guard,employee">
+          <button class="nav-btn" data-tab="safetyTab" data-roles="super_admin,admin,hr,guard,employee">
             <i class="fa-solid fa-helmet-safety"></i>
             <span>Vehicle &amp; Safety</span>
           </button>
-          <button class="nav-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,employee">
+          <button class="nav-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,hr,employee">
             <i class="fa-solid fa-gavel"></i>
-            <span>Penalties</span>
+            <span>Penalties &amp; HR</span>
           </button>
-          <button class="nav-btn" data-tab="membersTab" data-roles="super_admin,admin">
+          <button class="nav-btn" data-tab="membersTab" data-roles="super_admin,admin,hr">
             <i class="fa-solid fa-users-gear"></i>
             <span>Employees &amp; Users</span>
           </button>
-          <button class="nav-btn" data-tab="reportTab" data-roles="super_admin,admin,guard,employee">
+          <button class="nav-btn" data-tab="reportTab" data-roles="super_admin,admin,hr,guard,employee">
             <i class="fa-solid fa-chart-pie"></i>
             <span>Reports &amp; Export</span>
           </button>
-          <button class="nav-btn" data-tab="settingsTab" data-roles="super_admin,admin">
+          <button class="nav-btn" data-tab="settingsTab" data-roles="super_admin,admin,hr">
             <i class="fa-solid fa-sliders"></i>
-            <span>Settings &amp; Security</span>
+            <span>Settings &amp; Automation</span>
           </button>
         </nav>
       </div>
@@ -373,6 +376,9 @@
               <button id="finalizeAbsentBtn" class="btn-amber-sm" type="button">
                 <i class="fa-solid fa-user-clock"></i> Mark Unchecked Absent
               </button>
+              <button id="runAutomationBtn" class="btn-primary" type="button">
+                <i class="fa-solid fa-robot"></i> Run Automation
+              </button>
               <button id="resetTodayBtn" class="btn-outline-sm" type="button">
                 <i class="fa-solid fa-rotate-left"></i> Reset Date
               </button>
@@ -386,7 +392,7 @@
                   <th>ID</th>
                   <th>Name</th>
                   <th>Department</th>
-                  <th>Check-In / Out</th>
+                  <th>Marked / Check-In Time</th>
                   <th>Hours</th>
                   <th>Status (<span id="selectedDateLabel">Today</span>)</th>
                   <th>Overall %</th>
@@ -623,8 +629,12 @@
         </div>
 
         <div id="adminManualPenaltyCard" class="card-box form-pad hidden" style="margin-bottom: 20px;">
-          <h3><i class="fa-solid fa-file-circle-plus"></i> Log Manual Penalty (Pending Review)</h3>
-          <form id="manualPenaltyForm" class="member-form" style="margin-top: 14px;">
+          <div class="card-head-row" style="margin-bottom: 10px;">
+            <h3><i class="fa-solid fa-file-circle-plus"></i> HR / Admin Penalty Management &amp; WhatsApp Policy</h3>
+            <span class="badge badge-blue" id="companyWaBadge"><i class="fa-brands fa-whatsapp"></i> Company WA: 9104630598</span>
+          </div>
+          <p class="sub-text" style="margin-top: 0;">1st Violation: Auto-Waived (Maaf) &bull; 2nd Violation: WhatsApp Warning &bull; 3rd+ Violation / 3x Late: Pay Penalty WhatsApp Notice</p>
+          <form id="manualPenaltyForm" class="member-form" style="margin-top: 10px;">
             <input type="text" id="mpEmpCode" placeholder="Employee ID" required />
             <select id="mpCategory">
               <option value="late">Late Coming</option>
@@ -729,6 +739,7 @@
             <select id="uRole">
               <option value="employee">Employee</option>
               <option value="guard">Security Guard</option>
+              <option value="hr">HR Manager</option>
               <option value="admin">Admin</option>
               <option value="super_admin">Super Admin</option>
             </select>
@@ -795,6 +806,9 @@
               <option value="P">Present Only</option>
               <option value="A">Absent Only</option>
               <option value="L">Late Only</option>
+              <option value="HD">Half Day Only</option>
+              <option value="WFH">Work From Home</option>
+              <option value="OL">On Leave</option>
             </select>
             <input type="text" id="repSearch" class="select-sm" placeholder="Search employee or vehicle..." />
             <button id="runReportBtn" class="btn-primary" type="button">
@@ -899,9 +913,55 @@
                 <input type="number" id="setRepeatThreshold" min="1" max="20" />
               </div>
               <div class="form-group">
-                <label>Outbound Webhook URL (Future Email/WhatsApp)</label>
-                <input type="url" id="setWebhookUrl" placeholder="https://your-webhook-endpoint..." />
+                <label>Company WhatsApp Number (Penalty Alerts)</label>
+                <input type="text" id="setCompanyWaNumber" placeholder="9104630598" />
               </div>
+            </div>
+
+            <div class="form-row-3">
+              <label class="checkbox-pill">
+                <input type="checkbox" id="setAutoWaiveFirst" />
+                <span>1st Violation Auto-Waive (Maaf)</span>
+              </label>
+              <label class="checkbox-pill">
+                <input type="checkbox" id="setWaSecond" />
+                <span>2nd Violation WhatsApp Warning</span>
+              </label>
+              <label class="checkbox-pill">
+                <input type="checkbox" id="setWaThird" />
+                <span>3rd+ / 3x Late Pay-Penalty WA</span>
+              </label>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label>Regular Working Days</label>
+                <input type="text" id="setWorkingDays" placeholder="Mon,Tue,Wed,Thu,Fri,Sat" />
+              </div>
+              <div class="form-group">
+                <label>Auto-Absent Cutoff Time</label>
+                <input type="time" id="setAutoAbsentTime" />
+              </div>
+              <div class="form-group">
+                <label>Auto Check-Out Time</label>
+                <input type="time" id="setAutoCheckoutTime" />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <label class="checkbox-pill">
+                <input type="checkbox" id="setAutoAbsentEnabled" />
+                <span>Enable Auto-Mark Absent After Cutoff</span>
+              </label>
+              <label class="checkbox-pill">
+                <input type="checkbox" id="setAutoCheckoutEnabled" />
+                <span>Enable Auto Check-Out at Shift End</span>
+              </label>
+            </div>
+
+            <div class="form-group">
+              <label>Outbound Webhook URL (Optional Custom Integration)</label>
+              <input type="url" id="setWebhookUrl" placeholder="https://your-webhook-endpoint..." />
             </div>
 
             <div class="form-row-2" style="margin-bottom: 16px;">
@@ -911,7 +971,7 @@
               </label>
               <label class="checkbox-pill">
                 <input type="checkbox" id="setWhatsappEnabled" />
-                <span>Enable WhatsApp Alerts (API Ready)</span>
+                <span>Enable WhatsApp Alerts (Company No.)</span>
               </label>
             </div>
 

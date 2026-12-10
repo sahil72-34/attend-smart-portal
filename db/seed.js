@@ -33,6 +33,20 @@ const ROLE_DEFINITIONS = [
     ]
   },
   {
+    role: 'hr',
+    label: 'HR Manager',
+    description: 'Handle penalties, 3-tier warnings & WhatsApp notices, employee attendance automation, and reports',
+    permissions: [
+      'attendance:read', 'attendance:write', 'attendance:checkin',
+      'employees:read', 'employees:write',
+      'vehicles:read',
+      'safety:read',
+      'penalties:read', 'penalties:manage', 'penalties:approve',
+      'reports:read', 'reports:export',
+      'settings:read', 'settings:write'
+    ]
+  },
+  {
     role: 'guard',
     label: 'Security Guard',
     description: 'Search employees & vehicles, verify helmet & seat belt compliance, log safety violations',
@@ -58,9 +72,17 @@ async function seedDatabase() {
     await run(
       `INSERT INTO roles_permissions (role, label, description, permissions_json)
        VALUES (?, ?, ?, ?)
-       ON CONFLICT (role) DO NOTHING`,
+       ON CONFLICT (role) DO UPDATE SET label = excluded.label, description = excluded.description, permissions_json = excluded.permissions_json`,
       [r.role, r.label, r.description, JSON.stringify(r.permissions)]
-    );
+    ).catch(async () => {
+      // Fallback for PostgreSQL upsert syntax (`EXCLUDED`)
+      await run(
+        `INSERT INTO roles_permissions (role, label, description, permissions_json)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (role) DO NOTHING`,
+        [r.role, r.label, r.description, JSON.stringify(r.permissions)]
+      );
+    });
   }
 
   const existingSettings = await get('SELECT id FROM office_settings WHERE id = 1');
@@ -70,8 +92,9 @@ async function seedDatabase() {
         id, company_name, office_start_time, office_end_time, grace_period_minutes,
         timezone, office_wifi_label, authorized_ips, enforce_office_network,
         currency_symbol, late_penalty_amount, helmet_penalty_amount,
-        seatbelt_penalty_amount, repeat_violation_threshold
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        seatbelt_penalty_amount, repeat_violation_threshold, whatsapp_enabled,
+        company_whatsapp_number, auto_waive_first_penalty, whatsapp_on_second_penalty, whatsapp_on_third_penalty
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '9104630598', 1, 1, 1)`,
       [
         'AttendX Technologies',
         '09:00',
@@ -147,7 +170,7 @@ async function seedDatabase() {
     }
   }
 
-  // Seed initial users if users table is empty
+  // Seed initial users & ensure HR user exists
   const existingUserRows = await all('SELECT username FROM users');
   const existingUsernames = new Set(existingUserRows.map((r) => r.username.toLowerCase()));
   let empHash = null;
@@ -180,6 +203,18 @@ async function seedDatabase() {
       );
       existingUsernames.add(u.username.toLowerCase());
     }
+  }
+
+  // Ensure HR Manager account always exists
+  if (!existingUsernames.has('hr')) {
+    const hrHash = await bcrypt.hash('Hr@123', 10);
+    await insert(
+      `INSERT INTO users (username, email, password_hash, role, full_name, employee_code)
+       VALUES ('hr', 'hr@attendx.local', ?, 'hr', 'HR Manager', NULL)
+       ON CONFLICT (username) DO NOTHING`,
+      [hrHash]
+    );
+    existingUsernames.add('hr');
   }
 
   for (const emp of companyEmployees) {

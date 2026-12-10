@@ -198,8 +198,8 @@ test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review 
   assert.equal(helmetOk.data.verification.status_label, 'Helmet Worn');
   assert.equal(helmetOk.data.penalty, null);
 
-  // Helmet Not Worn (violation -> pending penalty, NO auto-deduction)
-  const helmetFail = await reqJson('/api/safety/verify', {
+  // Helmet Not Worn #1 (1st violation -> automatically waived / maaf!)
+  const helmetFail1 = await reqJson('/api/safety/verify', {
     method: 'POST',
     cookie: guard.cookie,
     body: {
@@ -208,14 +208,53 @@ test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review 
       vehicle_type: 'bike',
       check_type: 'helmet',
       compliant: false,
-      remarks: 'No helmet at main gate'
+      remarks: '1st helmet check fail'
     }
   });
-  assert.equal(helmetFail.status, 201);
-  assert.equal(helmetFail.data.verification.status_label, 'Helmet Not Worn');
-  assert.equal(helmetFail.data.penalty.status, 'pending');
+  assert.equal(helmetFail1.status, 201);
+  assert.equal(helmetFail1.data.verification.status_label, 'Helmet Not Worn');
+  assert.equal(helmetFail1.data.penalty.status, 'waived');
+  assert.equal(helmetFail1.data.penalty.tier_action, 'auto_waived_1st');
 
-  // Car Seat Belt Not Worn (violation)
+  // Helmet Not Worn #2 (2nd violation -> WhatsApp warning from company 9104630598)
+  const helmetFail2 = await reqJson('/api/safety/verify', {
+    method: 'POST',
+    cookie: guard.cookie,
+    body: {
+      employee_code: '101',
+      vehicle_number: 'MH12AB1011',
+      vehicle_type: 'bike',
+      check_type: 'helmet',
+      compliant: false,
+      remarks: '2nd helmet check fail'
+    }
+  });
+  assert.equal(helmetFail2.status, 201);
+  assert.equal(helmetFail2.data.penalty.status, 'pending');
+  assert.equal(helmetFail2.data.penalty.tier_action, 'whatsapp_warning_2nd');
+  assert.equal(helmetFail2.data.penalty.whatsapp_dispatched, 1);
+  assert.ok(helmetFail2.data.penalty.whatsapp_message.includes('9104630598'));
+
+  // Helmet Not Worn #3 (3rd violation -> Pay Penalty WhatsApp notice from 9104630598)
+  const helmetFail3 = await reqJson('/api/safety/verify', {
+    method: 'POST',
+    cookie: guard.cookie,
+    body: {
+      employee_code: '101',
+      vehicle_number: 'MH12AB1011',
+      vehicle_type: 'bike',
+      check_type: 'helmet',
+      compliant: false,
+      remarks: '3rd helmet check fail'
+    }
+  });
+  assert.equal(helmetFail3.status, 201);
+  assert.equal(helmetFail3.data.penalty.status, 'pending');
+  assert.equal(helmetFail3.data.penalty.tier_action, 'whatsapp_pay_3rd');
+  assert.equal(helmetFail3.data.penalty.is_repeat_offender, 1);
+  assert.ok(helmetFail3.data.penalty.whatsapp_message.includes('9104630598'));
+
+  // Car Seat Belt Not Worn #1 (1st violation -> auto-waived)
   const beltFail = await reqJson('/api/safety/verify', {
     method: 'POST',
     cookie: guard.cookie,
@@ -229,17 +268,19 @@ test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review 
   });
   assert.equal(beltFail.status, 201);
   assert.equal(beltFail.data.verification.status_label, 'Seat Belt Not Worn');
-  assert.equal(beltFail.data.penalty.status, 'pending');
+  assert.equal(beltFail.data.penalty.status, 'waived');
 
-  // Admin reviews & adjusts penalty
-  const penId = helmetFail.data.penalty.id;
+  // HR Manager logs in and reviews & adjusts the 3rd penalty
+  const hr = await loginAs('hr', 'Hr@123');
+  assert.equal(hr.user.role, 'hr');
+  const penId = helmetFail3.data.penalty.id;
   const rev = await reqJson(`/api/penalties/${penId}/review`, {
     method: 'PATCH',
-    cookie: admin.cookie,
+    cookie: hr.cookie,
     body: {
       decision: 'adjust',
       adjusted_amount: 350,
-      admin_notes: 'First helmet warning reduced'
+      admin_notes: 'Reviewed by HR'
     }
   });
   assert.equal(rev.status, 200);
@@ -270,4 +311,78 @@ test('5. Reports (Daily/Monthly Attendance & Safety), Audit Logs & Backups', asy
   const backupRes = await reqJson('/api/backups', { method: 'POST', cookie: admin.cookie, body: {} });
   assert.equal(backupRes.status, 201);
   assert.ok(backupRes.data.backup.filename.startsWith('attendx-backup-'));
+});
+
+test('6. All 18 company employees, exact marked_time, extended statuses (HD/WFH/OL), 3x Late WA & automation', async () => {
+  const hr = await loginAs('hr', 'Hr@123');
+
+  // Verify all 18 requested employees are seeded
+  const empRes = await reqJson('/api/employees', { cookie: hr.cookie });
+  assert.equal(empRes.status, 200);
+  const names = new Set(empRes.data.employees.map((e) => e.name));
+  for (const expectedName of [
+    'Dhanashree', 'Disha', 'Manav', 'Dhyan', 'Mayur', 'Chandresh',
+    'Aastha', 'Mudra', 'Aneri', 'Hamza', 'Pratibha', 'Priti',
+    'Janvi', 'Hemant', 'Ankit', 'Mehul', 'Manali', 'Shreya'
+  ]) {
+    assert.ok(names.has(expectedName), `Missing employee ${expectedName}`);
+  }
+
+  // Mark Dhanashree (106) Present -> exact marked_time must be recorded & returned
+  const markP = await reqJson('/api/attendance/manual', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { action: 'single', employee_code: '106', status: 'P', date: '2026-12-10' }
+  });
+  assert.equal(markP.status, 200);
+  assert.ok(/^\d{2}:\d{2}$/.test(markP.data.marked_time), 'marked_time must be HH:mm');
+  assert.equal(markP.data.record.check_in_hhmm, markP.data.marked_time);
+
+  // Mark Disha (107) Half Day & Manav (108) WFH
+  const markHD = await reqJson('/api/attendance/manual', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { action: 'single', employee_code: '107', status: 'HD', date: '2026-12-10' }
+  });
+  assert.equal(markHD.status, 200);
+  assert.equal(markHD.data.record.status, 'HD');
+
+  const markWFH = await reqJson('/api/attendance/manual', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { action: 'single', employee_code: '108', status: 'WFH', date: '2026-12-10' }
+  });
+  assert.equal(markWFH.status, 200);
+  assert.equal(markWFH.data.record.status, 'WFH');
+
+  // 3x Late rule: mark Dhyan (109) Late across 3 dates -> 1st waived, 2nd WA warning, 3rd WA pay penalty from 9104630598
+  const l1 = await reqJson('/api/attendance/manual', {
+    method: 'POST', cookie: hr.cookie,
+    body: { action: 'single', employee_code: '109', status: 'L', date: '2026-12-08' }
+  });
+  assert.equal(l1.data.penalty.tier_action, 'auto_waived_1st');
+
+  const l2 = await reqJson('/api/attendance/manual', {
+    method: 'POST', cookie: hr.cookie,
+    body: { action: 'single', employee_code: '109', status: 'L', date: '2026-12-09' }
+  });
+  assert.equal(l2.data.penalty.tier_action, 'whatsapp_warning_2nd');
+  assert.ok(l2.data.penalty.whatsapp_message.includes('9104630598'));
+
+  const l3 = await reqJson('/api/attendance/manual', {
+    method: 'POST', cookie: hr.cookie,
+    body: { action: 'single', employee_code: '109', status: 'L', date: '2026-12-10' }
+  });
+  assert.equal(l3.data.penalty.tier_action, 'whatsapp_pay_3rd');
+  assert.equal(l3.data.penalty.is_repeat_offender, 1);
+  assert.ok(l3.data.penalty.whatsapp_message.includes('9104630598'));
+
+  // Run Attendance Automation endpoint
+  const autoRes = await reqJson('/api/attendance/run-automation', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: {}
+  });
+  assert.equal(autoRes.status, 200);
+  assert.equal(autoRes.data.ok, true);
 });

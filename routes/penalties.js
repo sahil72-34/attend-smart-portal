@@ -1,7 +1,8 @@
 const express = require('express');
-const { get, all, run, insert } = require('../db');
+const { get, all, run } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
-const { createNotification } = require('../services/notifier');
+const { createNotification, normalizePhoneForWhatsApp } = require('../services/notifier');
+const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
 const { getPartsInTimezone } = require('../utils/time');
 
@@ -30,41 +31,62 @@ router.get('/', authenticate, async (req, res) => {
     }
 
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const rows = await all(
-      `SELECT p.*, e.name AS employee_name, e.department
-       FROM penalties p
-       LEFT JOIN employees e ON e.emp_code = p.employee_code
-       ${whereClause}
-       ORDER BY p.id DESC
-       LIMIT 300`,
-      params
-    );
+    const [rows, settings] = await Promise.all([
+      all(
+        `SELECT p.*, e.name AS employee_name, e.department, e.phone AS employee_phone
+         FROM penalties p
+         LEFT JOIN employees e ON e.emp_code = p.employee_code
+         ${whereClause}
+         ORDER BY p.id DESC
+         LIMIT 300`,
+        params
+      ),
+      get('SELECT company_whatsapp_number, company_name, currency_symbol FROM office_settings WHERE id = 1')
+    ]);
+
+    const companyWa = settings?.company_whatsapp_number || '9104630598';
+    const enriched = rows.map((r) => {
+      const targetPhone = normalizePhoneForWhatsApp(r.employee_phone || '');
+      const text = r.whatsapp_message ||
+        `[${settings?.company_name || 'AttendX'} | Company WhatsApp: ${companyWa}] Hello ${r.employee_name || r.employee_code}, ${r.category.toUpperCase()} notice on ${r.violation_date}: ${r.reason}`;
+      const waLink = targetPhone
+        ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(text)}`
+        : `https://wa.me/91${companyWa.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
+      return {
+        ...r,
+        whatsapp_link: waLink
+      };
+    });
 
     const summary = {
-      total: rows.length,
-      pending: rows.filter((r) => r.status === 'pending').length,
-      approved: rows.filter((r) => r.status === 'approved' || r.status === 'adjusted').length,
-      waived: rows.filter((r) => r.status === 'waived').length,
-      repeatOffenders: new Set(rows.filter((r) => Number(r.is_repeat_offender) === 1).map((r) => r.employee_code)).size,
-      totalApprovedAmount: rows
+      total: enriched.length,
+      pending: enriched.filter((r) => r.status === 'pending').length,
+      approved: enriched.filter((r) => r.status === 'approved' || r.status === 'adjusted').length,
+      waived: enriched.filter((r) => r.status === 'waived').length,
+      repeatOffenders: new Set(enriched.filter((r) => Number(r.is_repeat_offender) === 1).map((r) => r.employee_code)).size,
+      totalApprovedAmount: enriched
         .filter((r) => r.status === 'approved' || r.status === 'adjusted')
         .reduce((sum, r) => sum + Number(r.adjusted_amount !== null ? r.adjusted_amount : r.amount), 0)
     };
 
-    res.json({ penalties: rows, summary });
+    res.json({
+      penalties: enriched,
+      summary,
+      company_whatsapp_number: companyWa
+    });
   } catch (err) {
     console.error('[List Penalties Error]', err);
     res.status(500).json({ error: 'Failed to load penalties.' });
   }
 });
 
-router.post('/', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const empCode = String(req.body.employee_code || '').trim();
     const category = String(req.body.category || 'other').trim();
     const amount = Math.max(0, Number(req.body.amount || 0));
     const reason = String(req.body.reason || '').trim();
-    const settings = await get('SELECT timezone, repeat_violation_threshold FROM office_settings WHERE id = 1');
+    const settings = await get('SELECT * FROM office_settings WHERE id = 1');
     const violationDate = String(req.body.violation_date || getPartsInTimezone(new Date(), settings?.timezone).dateStr);
 
     if (!empCode || !reason) {
@@ -73,34 +95,25 @@ router.post('/', authenticate, requireRole('admin', 'super_admin'), async (req, 
     const emp = await get('SELECT * FROM employees WHERE emp_code = ?', [empCode]);
     if (!emp) return res.status(404).json({ error: 'Employee not found.' });
 
-    const priorRow = await get('SELECT COUNT(*) AS cnt FROM penalties WHERE employee_code = ?', [empCode]);
-    const repeatCount = Number(priorRow?.cnt || 0) + 1;
-    const isRepeat = repeatCount >= Number(settings?.repeat_violation_threshold || 3) ? 1 : 0;
-
-    const ins = await insert(
-      `INSERT INTO penalties (
-        employee_code, category, reference_type, violation_date, amount, status, repeat_count, is_repeat_offender, reason
-      ) VALUES (?, ?, 'manual', ?, ?, 'pending', ?, ?, ?)`,
-      [empCode, category, violationDate, amount, repeatCount, isRepeat, reason]
-    );
-
-    await createNotification({
-      employeeCode: empCode,
-      type: 'penalty_created',
-      title: 'Penalty Logged (Pending Review)',
-      message: `A ${category} penalty (${amount}) was logged on ${violationDate}: ${reason}`,
-      severity: 'warning'
+    const penalty = await recordTieredPenaltyAndNotify({
+      employee: emp,
+      category,
+      referenceType: 'manual',
+      referenceId: null,
+      violationDate,
+      baseAmount: amount,
+      reason,
+      settings
     });
 
     await logAudit({
       req,
       action: 'PENALTY_CREATED',
       entityType: 'penalty',
-      entityId: ins.id,
-      details: `${empCode} - ${category} (${amount})`
+      entityId: penalty.id,
+      details: `${empCode} - ${category} (${amount}) tier=${penalty.tier_action}`
     });
 
-    const penalty = await get('SELECT * FROM penalties WHERE id = ?', [ins.id]);
     res.status(201).json({ penalty });
   } catch (err) {
     console.error('[Create Penalty Error]', err);
@@ -108,7 +121,7 @@ router.post('/', authenticate, requireRole('admin', 'super_admin'), async (req, 
   }
 });
 
-router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     const penalty = await get('SELECT * FROM penalties WHERE id = ?', [id]);
@@ -146,12 +159,19 @@ router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin'), a
       [newStatus, adjustedAmount, adminNotes, req.user.username, nowIso, id]
     );
 
+    const emp = await get('SELECT * FROM employees WHERE emp_code = ?', [penalty.employee_code]);
+    const settings = await get('SELECT company_whatsapp_number, currency_symbol FROM office_settings WHERE id = 1');
+    const currency = settings?.currency_symbol || '₹';
+
     await createNotification({
       employeeCode: penalty.employee_code,
       type: 'penalty_reviewed',
       title: `Penalty ${newStatus.toUpperCase()}`,
-      message: `Your ${penalty.category} penalty (${penalty.violation_date}) was ${newStatus} by ${req.user.full_name}. Final amount: ${adjustedAmount}.${adminNotes ? ' Note: ' + adminNotes : ''}`,
-      severity: newStatus === 'waived' ? 'info' : 'warning'
+      message: `Your ${penalty.category} penalty (${penalty.violation_date}) was ${newStatus} by ${req.user.full_name}. Final amount: ${currency}${adjustedAmount}.${adminNotes ? ' Note: ' + adminNotes : ''}`,
+      severity: newStatus === 'waived' ? 'info' : 'warning',
+      sendWhatsApp: newStatus === 'approved' || newStatus === 'adjusted',
+      recipientPhone: emp?.phone || '',
+      whatsappText: `Penalty Update from ${settings?.company_whatsapp_number || '9104630598'}: ${penalty.category.toUpperCase()} (${penalty.violation_date}) ${newStatus.toUpperCase()}. Payable: ${currency}${adjustedAmount}.`
     });
 
     await logAudit({
@@ -163,7 +183,7 @@ router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin'), a
     });
 
     const updated = await get(
-      `SELECT p.*, e.name AS employee_name, e.department
+      `SELECT p.*, e.name AS employee_name, e.department, e.phone AS employee_phone
        FROM penalties p LEFT JOIN employees e ON e.emp_code = p.employee_code
        WHERE p.id = ?`,
       [id]
@@ -172,6 +192,55 @@ router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin'), a
   } catch (err) {
     console.error('[Review Penalty Error]', err);
     res.status(500).json({ error: 'Failed to review penalty.' });
+  }
+});
+
+router.post('/:id/whatsapp-send', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const penalty = await get(
+      `SELECT p.*, e.name AS employee_name, e.phone AS employee_phone
+       FROM penalties p LEFT JOIN employees e ON e.emp_code = p.employee_code
+       WHERE p.id = ?`,
+      [id]
+    );
+    if (!penalty) return res.status(404).json({ error: 'Penalty not found.' });
+
+    const settings = await get('SELECT company_whatsapp_number, company_name, currency_symbol FROM office_settings WHERE id = 1');
+    const companyWa = settings?.company_whatsapp_number || '9104630598';
+    const currency = settings?.currency_symbol || '₹';
+    const msg = penalty.whatsapp_message ||
+      `[${settings?.company_name || 'AttendX'} | Company WhatsApp: ${companyWa}] Hello ${penalty.employee_name || penalty.employee_code}, ${penalty.category.toUpperCase()} (${penalty.violation_date}): ${penalty.reason}. Amount: ${currency}${penalty.adjusted_amount ?? penalty.amount}.`;
+
+    await run('UPDATE penalties SET whatsapp_dispatched = 1, whatsapp_message = ? WHERE id = ?', [msg, id]);
+    await createNotification({
+      employeeCode: penalty.employee_code,
+      type: 'whatsapp_notice_sent',
+      title: `WhatsApp Notice Sent (${companyWa})`,
+      message: msg,
+      severity: 'warning',
+      sendWhatsApp: true,
+      recipientPhone: penalty.employee_phone || '',
+      whatsappText: msg
+    });
+
+    await logAudit({
+      req,
+      action: 'PENALTY_WHATSAPP_SENT',
+      entityType: 'penalty',
+      entityId: id,
+      details: `Dispatched WhatsApp notice from ${companyWa} to ${penalty.employee_code}`
+    });
+
+    const targetPhone = normalizePhoneForWhatsApp(penalty.employee_phone || '');
+    const waLink = targetPhone
+      ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/91${companyWa.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`;
+
+    res.json({ ok: true, whatsapp_link: waLink, message: msg });
+  } catch (err) {
+    console.error('[WhatsApp Send Error]', err);
+    res.status(500).json({ error: 'Failed to trigger WhatsApp message.' });
   }
 });
 

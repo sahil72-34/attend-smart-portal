@@ -8,9 +8,19 @@ const {
   calculateWorkingHours
 } = require('../utils/time');
 const { createNotification } = require('../services/notifier');
+const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
+const { runAttendanceAutomation } = require('../services/automation');
 const { logAudit } = require('../services/audit');
 
 const router = express.Router();
+const VALID_STATUSES = ['P', 'A', 'L', 'HD', 'WFH', 'OL'];
+
+function calcPctFromCounts(s) {
+  const total = s.present + s.absent + s.late + (s.halfDay || 0) + (s.wfh || 0);
+  if (!total) return 0;
+  const weighted = s.present + (s.wfh || 0) + (s.late + (s.halfDay || 0)) * 0.5;
+  return Math.round((weighted / total) * 100);
+}
 
 router.get('/network-status', authenticate, async (req, res) => {
   try {
@@ -56,7 +66,7 @@ router.get('/', authenticate, async (req, res) => {
       params.push(today);
     }
 
-    if (status && ['P', 'A', 'L'].includes(status)) {
+    if (status && VALID_STATUSES.includes(status)) {
       conditions.push('a.status = ?');
       params.push(status);
     }
@@ -81,6 +91,9 @@ router.get('/', authenticate, async (req, res) => {
 
 router.get('/summary', authenticate, async (req, res) => {
   try {
+    // Run regular schedule automation passively if enabled
+    await runAttendanceAutomation('auto-scheduler').catch(() => {});
+
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
     const tz = settings?.timezone || 'Asia/Kolkata';
     const selectedDate = req.query.date || getPartsInTimezone(new Date(), tz).dateStr;
@@ -92,15 +105,18 @@ router.get('/summary', authenticate, async (req, res) => {
         [code]
       );
       const todayRec = myRecords.find((r) => r.date === selectedDate) || null;
-      let present = 0, absent = 0, late = 0, totalHours = 0;
+      let present = 0, absent = 0, late = 0, halfDay = 0, wfh = 0, onLeave = 0, totalHours = 0;
       for (const r of myRecords) {
         if (r.status === 'P') present++;
         else if (r.status === 'A') absent++;
         else if (r.status === 'L') late++;
+        else if (r.status === 'HD') halfDay++;
+        else if (r.status === 'WFH') wfh++;
+        else if (r.status === 'OL') onLeave++;
         totalHours += Number(r.working_hours || 0);
       }
-      const totalMarked = present + absent + late;
-      const pct = totalMarked ? Math.round(((present + late * 0.5) / totalMarked) * 100) : 0;
+      const totalMarked = present + absent + late + halfDay + wfh + onLeave;
+      const pct = calcPctFromCounts({ present, absent, late, halfDay, wfh });
 
       return res.json({
         date: selectedDate,
@@ -109,6 +125,9 @@ router.get('/summary', authenticate, async (req, res) => {
           present,
           absent,
           late,
+          halfDay,
+          wfh,
+          onLeave,
           totalMarked,
           attendancePct: pct,
           totalWorkingHours: Math.round(totalHours * 100) / 100
@@ -117,7 +136,7 @@ router.get('/summary', authenticate, async (req, res) => {
       });
     }
 
-    // Admin / Super Admin summary
+    // Admin / Super Admin / HR summary
     const employees = await all('SELECT * FROM employees WHERE is_active = 1 ORDER BY emp_code ASC');
     const dayRows = await all('SELECT * FROM attendance WHERE date = ?', [selectedDate]);
     const dayMap = new Map(dayRows.map((r) => [r.employee_code, r]));
@@ -126,26 +145,29 @@ router.get('/summary', authenticate, async (req, res) => {
     const empStatsMap = new Map();
     for (const r of allRows) {
       if (!empStatsMap.has(r.employee_code)) {
-        empStatsMap.set(r.employee_code, { present: 0, absent: 0, late: 0, hours: 0 });
+        empStatsMap.set(r.employee_code, { present: 0, absent: 0, late: 0, halfDay: 0, wfh: 0, onLeave: 0, hours: 0 });
       }
       const s = empStatsMap.get(r.employee_code);
       if (r.status === 'P') s.present++;
       else if (r.status === 'A') s.absent++;
       else if (r.status === 'L') s.late++;
+      else if (r.status === 'HD') s.halfDay++;
+      else if (r.status === 'WFH') s.wfh++;
+      else if (r.status === 'OL') s.onLeave++;
       s.hours += Number(r.working_hours || 0);
     }
 
-    let presentToday = 0, absentToday = 0, lateToday = 0;
+    let presentToday = 0, absentToday = 0, lateToday = 0, otherToday = 0;
     const register = employees.map((emp) => {
       const todayRec = dayMap.get(emp.emp_code) || null;
       if (todayRec) {
-        if (todayRec.status === 'P') presentToday++;
+        if (todayRec.status === 'P' || todayRec.status === 'WFH') presentToday++;
         else if (todayRec.status === 'A') absentToday++;
         else if (todayRec.status === 'L') lateToday++;
+        else otherToday++;
       }
-      const st = empStatsMap.get(emp.emp_code) || { present: 0, absent: 0, late: 0, hours: 0 };
-      const total = st.present + st.absent + st.late;
-      const pct = total ? Math.round(((st.present + st.late * 0.5) / total) * 100) : 0;
+      const st = empStatsMap.get(emp.emp_code) || { present: 0, absent: 0, late: 0, halfDay: 0, wfh: 0, onLeave: 0, hours: 0 };
+      const pct = calcPctFromCounts(st);
       return {
         ...emp,
         todayStatus: todayRec ? todayRec.status : '',
@@ -154,13 +176,15 @@ router.get('/summary', authenticate, async (req, res) => {
           present: st.present,
           absent: st.absent,
           late: st.late,
+          halfDay: st.halfDay,
+          wfh: st.wfh,
+          onLeave: st.onLeave,
           totalHours: Math.round(st.hours * 100) / 100,
           pct
         }
       };
     });
 
-    // Build 7-day trend ending on selectedDate
     const trend = [];
     const [y, m, d] = selectedDate.split('-').map(Number);
     for (let offset = 6; offset >= 0; offset--) {
@@ -169,7 +193,7 @@ router.get('/summary', authenticate, async (req, res) => {
       const dayEntries = allRows.filter((r) => r.date === dtStr);
       trend.push({
         date: dtStr,
-        present: dayEntries.filter((r) => r.status === 'P').length,
+        present: dayEntries.filter((r) => r.status === 'P' || r.status === 'WFH').length,
         late: dayEntries.filter((r) => r.status === 'L').length,
         absent: dayEntries.filter((r) => r.status === 'A').length
       });
@@ -181,7 +205,8 @@ router.get('/summary', authenticate, async (req, res) => {
         totalMembers: employees.length,
         presentToday,
         absentToday,
-        lateToday
+        lateToday,
+        otherToday
       },
       register,
       trend
@@ -192,7 +217,7 @@ router.get('/summary', authenticate, async (req, res) => {
   }
 });
 
-router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_admin'), async (req, res) => {
+router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const employeeCode = req.user.role === 'employee'
       ? req.user.employee_code
@@ -250,11 +275,12 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
     if (existing) {
       await run(
         `UPDATE attendance
-         SET check_in_time = ?, check_in_hhmm = ?, status = ?, late_minutes = ?,
+         SET check_in_time = ?, check_in_hhmm = ?, marked_time = ?, status = ?, late_minutes = ?,
              network_verified = ?, client_ip = ?, network_rule = ?, marked_by = 'self', updated_at = ?
          WHERE id = ?`,
         [
           nowIso,
+          nowParts.hhmm,
           nowParts.hhmm,
           evalRes.status,
           evalRes.lateMinutes,
@@ -269,13 +295,14 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
     } else {
       const ins = await insert(
         `INSERT INTO attendance (
-          employee_code, date, check_in_time, check_in_hhmm, status, late_minutes,
+          employee_code, date, check_in_time, check_in_hhmm, marked_time, status, late_minutes,
           network_verified, client_ip, network_rule, marked_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'self', ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'self', ?, ?)`,
         [
           employeeCode,
           nowParts.dateStr,
           nowIso,
+          nowParts.hhmm,
           nowParts.hhmm,
           evalRes.status,
           evalRes.lateMinutes,
@@ -289,46 +316,18 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
       attendanceId = ins.id;
     }
 
-    // Notifications & Late Penalty (pending Admin review)
+    // Notifications & 3-Tier Progressive Penalty
+    let createdPenalty = null;
     if (evalRes.status === 'L') {
-      const priorLate = await get(
-        `SELECT COUNT(*) AS cnt FROM penalties WHERE employee_code = ? AND category = 'late'`,
-        [employeeCode]
-      );
-      const repeatCount = Number(priorLate?.cnt || 0) + 1;
-      const isRepeat = repeatCount >= Number(settings.repeat_violation_threshold || 3) ? 1 : 0;
-
-      await insert(
-        `INSERT INTO penalties (
-          employee_code, category, reference_type, reference_id, violation_date,
-          amount, status, repeat_count, is_repeat_offender, reason
-        ) VALUES (?, 'late', 'attendance', ?, ?, ?, 'pending', ?, ?, ?)`,
-        [
-          employeeCode,
-          attendanceId,
-          nowParts.dateStr,
-          Number(settings.late_penalty_amount || 0),
-          repeatCount,
-          isRepeat,
-          `Late check-in at ${nowParts.hhmm} (${evalRes.lateMinutes} min after ${settings.office_start_time})`
-        ]
-      );
-
-      await createNotification({
-        employeeCode,
-        type: 'employee_late',
-        title: 'Late Check-in Recorded',
-        message: `You checked in at ${nowParts.hhmm} (${evalRes.lateMinutes} mins late). Marked as Late pending admin review.`,
-        severity: 'warning'
-      });
-
-      await createNotification({
-        targetRole: 'admin',
-        employeeCode,
-        type: 'admin_late_alert',
-        title: `Late Arrival: ${emp.name} (${employeeCode})`,
-        message: `${emp.name} checked in late at ${nowParts.hhmm} (+${evalRes.lateMinutes} mins).`,
-        severity: 'warning'
+      createdPenalty = await recordTieredPenaltyAndNotify({
+        employee: emp,
+        category: 'late',
+        referenceType: 'attendance',
+        referenceId: attendanceId,
+        violationDate: nowParts.dateStr,
+        baseAmount: Number(settings.late_penalty_amount || 0),
+        reason: `Late check-in at ${nowParts.hhmm} (${evalRes.lateMinutes} min after ${settings.office_start_time})`,
+        settings
       });
     } else {
       await createNotification({
@@ -349,14 +348,14 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
     });
 
     const record = await get('SELECT * FROM attendance WHERE id = ?', [attendanceId]);
-    res.status(201).json({ record, network: netCheck });
+    res.status(201).json({ record, penalty: createdPenalty, network: netCheck });
   } catch (err) {
     console.error('[Check-In Error]', err);
     res.status(500).json({ error: 'Check-in failed.' });
   }
 });
 
-router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_admin'), async (req, res) => {
+router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const employeeCode = req.user.role === 'employee'
       ? req.user.employee_code
@@ -426,33 +425,39 @@ router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_
   }
 });
 
-// Admin manual status marking (preserves existing Mark P/A/L, Mark All Present, Reset Date + Finalize Absences)
-router.post('/manual', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+// Admin / HR manual status marking (records exact marked_time & supports P, A, L, HD, WFH, OL)
+router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const action = String(req.body.action || 'single');
-    const settings = await get('SELECT timezone FROM office_settings WHERE id = 1');
-    const date = String(req.body.date || getPartsInTimezone(new Date(), settings?.timezone || 'Asia/Kolkata').dateStr);
-    const nowIso = new Date().toISOString();
+    const settings = await get('SELECT * FROM office_settings WHERE id = 1');
+    const tz = settings?.timezone || 'Asia/Kolkata';
+    const now = new Date();
+    const nowParts = getPartsInTimezone(now, tz);
+    const date = String(req.body.date || nowParts.dateStr);
+    const nowIso = now.toISOString();
 
     if (action === 'mark_all_present') {
       const employees = await all('SELECT emp_code FROM employees WHERE is_active = 1');
       for (const e of employees) {
-        const existing = await get('SELECT id FROM attendance WHERE employee_code = ? AND date = ?', [e.emp_code, date]);
+        const existing = await get('SELECT * FROM attendance WHERE employee_code = ? AND date = ?', [e.emp_code, date]);
         if (existing) {
           await run(
-            `UPDATE attendance SET status = 'P', marked_by = ?, updated_at = ? WHERE id = ?`,
-            [req.user.username, nowIso, existing.id]
+            `UPDATE attendance
+             SET status = 'P', marked_time = ?, check_in_hhmm = COALESCE(check_in_hhmm, ?),
+                 check_in_time = COALESCE(check_in_time, ?), marked_by = ?, updated_at = ?
+             WHERE id = ?`,
+            [nowParts.hhmm, nowParts.hhmm, nowIso, req.user.username, nowIso, existing.id]
           );
         } else {
           await insert(
-            `INSERT INTO attendance (employee_code, date, status, marked_by, created_at, updated_at)
-             VALUES (?, ?, 'P', ?, ?, ?)`,
-            [e.emp_code, date, req.user.username, nowIso, nowIso]
+            `INSERT INTO attendance (employee_code, date, check_in_time, check_in_hhmm, marked_time, status, marked_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'P', ?, ?, ?)`,
+            [e.emp_code, date, nowIso, nowParts.hhmm, nowParts.hhmm, req.user.username, nowIso, nowIso]
           );
         }
       }
-      await logAudit({ req, action: 'ATTENDANCE_MARK_ALL_PRESENT', entityType: 'attendance', entityId: date, details: `Marked all present for ${date}` });
-      return res.json({ ok: true, message: `All employees marked Present for ${date}` });
+      await logAudit({ req, action: 'ATTENDANCE_MARK_ALL_PRESENT', entityType: 'attendance', entityId: date, details: `Marked all present at ${nowParts.hhmm} for ${date}` });
+      return res.json({ ok: true, message: `All employees marked Present at ${nowParts.hhmm} for ${date}` });
     }
 
     if (action === 'finalize_absent') {
@@ -462,15 +467,15 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin'), async 
         const existing = await get('SELECT id FROM attendance WHERE employee_code = ? AND date = ?', [e.emp_code, date]);
         if (!existing) {
           await insert(
-            `INSERT INTO attendance (employee_code, date, status, marked_by, notes, created_at, updated_at)
-             VALUES (?, ?, 'A', ?, 'Auto-marked absent (no check-in)', ?, ?)`,
-            [e.emp_code, date, req.user.username, nowIso, nowIso]
+            `INSERT INTO attendance (employee_code, date, marked_time, status, marked_by, notes, created_at, updated_at)
+             VALUES (?, ?, ?, 'A', ?, 'Auto-marked absent (no check-in)', ?, ?)`,
+            [e.emp_code, date, nowParts.hhmm, req.user.username, nowIso, nowIso]
           );
           markedCount++;
         }
       }
       await logAudit({ req, action: 'ATTENDANCE_FINALIZE_ABSENT', entityType: 'attendance', entityId: date, details: `Marked ${markedCount} unmarked employees absent` });
-      return res.json({ ok: true, markedCount, message: `Marked ${markedCount} unmarked employees as Absent for ${date}` });
+      return res.json({ ok: true, markedCount, message: `Marked ${markedCount} unmarked employees as Absent at ${nowParts.hhmm}` });
     }
 
     if (action === 'reset_date') {
@@ -479,25 +484,89 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin'), async 
       return res.json({ ok: true, message: `Cleared attendance for ${date}` });
     }
 
-    // Single employee status update
+    // Single employee status update (always captures exact timestamp)
     const employeeCode = String(req.body.employee_code || '').trim();
     const status = String(req.body.status || '').trim();
-    if (!employeeCode || !['P', 'A', 'L'].includes(status)) {
-      return res.status(400).json({ error: 'Valid employee_code and status (P, A, L) are required.' });
+    const notes = String(req.body.notes || '').trim();
+    if (!employeeCode || !VALID_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `Valid employee_code and status (${VALID_STATUSES.join(', ')}) are required.` });
     }
 
-    const existing = await get('SELECT id FROM attendance WHERE employee_code = ? AND date = ?', [employeeCode, date]);
+    const emp = await get('SELECT * FROM employees WHERE emp_code = ? AND is_active = 1', [employeeCode]);
+    if (!emp) return res.status(404).json({ error: 'Employee not found.' });
+
+    const isCheckInStatus = ['P', 'L', 'HD', 'WFH'].includes(status);
+    const evalLate = status === 'L'
+      ? evaluateCheckInStatus(nowParts.minutesOfDay, settings.office_start_time, settings.grace_period_minutes)
+      : { lateMinutes: 0 };
+
+    const existing = await get('SELECT * FROM attendance WHERE employee_code = ? AND date = ?', [employeeCode, date]);
+    let attendanceId;
     if (existing) {
       await run(
-        `UPDATE attendance SET status = ?, marked_by = ?, updated_at = ? WHERE id = ?`,
-        [status, req.user.username, nowIso, existing.id]
+        `UPDATE attendance
+         SET status = ?, marked_time = ?,
+             check_in_hhmm = CASE WHEN ? = 1 THEN COALESCE(check_in_hhmm, ?) ELSE check_in_hhmm END,
+             check_in_time = CASE WHEN ? = 1 THEN COALESCE(check_in_time, ?) ELSE check_in_time END,
+             late_minutes = ?, marked_by = ?, notes = COALESCE(NULLIF(?, ''), notes), updated_at = ?
+         WHERE id = ?`,
+        [
+          status,
+          nowParts.hhmm,
+          isCheckInStatus ? 1 : 0,
+          nowParts.hhmm,
+          isCheckInStatus ? 1 : 0,
+          nowIso,
+          evalLate.lateMinutes,
+          req.user.username,
+          notes,
+          nowIso,
+          existing.id
+        ]
       );
+      attendanceId = existing.id;
     } else {
-      await insert(
-        `INSERT INTO attendance (employee_code, date, status, marked_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [employeeCode, date, status, req.user.username, nowIso, nowIso]
+      const ins = await insert(
+        `INSERT INTO attendance (
+          employee_code, date, check_in_time, check_in_hhmm, marked_time,
+          status, late_minutes, marked_by, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          employeeCode,
+          date,
+          isCheckInStatus ? nowIso : null,
+          isCheckInStatus ? nowParts.hhmm : null,
+          nowParts.hhmm,
+          status,
+          evalLate.lateMinutes,
+          req.user.username,
+          notes,
+          nowIso,
+          nowIso
+        ]
       );
+      attendanceId = ins.id;
+    }
+
+    // If marked Late manually and no late penalty exists yet for this date, trigger 3-tier penalty policy
+    let penalty = null;
+    if (status === 'L') {
+      const alreadyPenalized = await get(
+        `SELECT id FROM penalties WHERE employee_code = ? AND category = 'late' AND violation_date = ?`,
+        [employeeCode, date]
+      );
+      if (!alreadyPenalized) {
+        penalty = await recordTieredPenaltyAndNotify({
+          employee: emp,
+          category: 'late',
+          referenceType: 'attendance',
+          referenceId: attendanceId,
+          violationDate: date,
+          baseAmount: Number(settings.late_penalty_amount || 0),
+          reason: `Marked Late at ${nowParts.hhmm} by ${req.user.full_name}`,
+          settings
+        });
+      }
     }
 
     await logAudit({
@@ -505,13 +574,31 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin'), async 
       action: 'ATTENDANCE_MANUAL_UPDATE',
       entityType: 'attendance',
       entityId: `${employeeCode}:${date}`,
-      details: `Marked ${employeeCode} as ${status} on ${date}`
+      details: `Marked ${employeeCode} as ${status} at ${nowParts.hhmm} on ${date}`
     });
 
-    res.json({ ok: true });
+    const record = await get('SELECT * FROM attendance WHERE id = ?', [attendanceId]);
+    res.json({ ok: true, record, penalty, marked_time: nowParts.hhmm });
   } catch (err) {
     console.error('[Manual Attendance Error]', err);
     res.status(500).json({ error: 'Failed to update attendance.' });
+  }
+});
+
+router.post('/run-automation', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+  try {
+    const result = await runAttendanceAutomation(req.user.username);
+    await logAudit({
+      req,
+      action: 'ATTENDANCE_AUTOMATION_RUN',
+      entityType: 'attendance',
+      entityId: result.date || '',
+      details: JSON.stringify(result)
+    });
+    res.json({ ok: true, result });
+  } catch (err) {
+    console.error('[Run Automation Error]', err);
+    res.status(500).json({ error: 'Failed to run attendance automation.' });
   }
 });
 

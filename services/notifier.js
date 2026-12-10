@@ -17,9 +17,10 @@ function broadcastNotification(record) {
   for (const client of subscribers) {
     const matchesUser = record.user_id && Number(record.user_id) === Number(client.user.id);
     const matchesEmp = record.employee_code && client.user.employee_code === record.employee_code;
+    const isManager = ['admin', 'super_admin', 'hr'].includes(client.user.role);
     const matchesRole = record.target_role && (
       record.target_role === client.user.role ||
-      (record.target_role === 'admin' && client.user.role === 'super_admin')
+      ((record.target_role === 'admin' || record.target_role === 'hr') && isManager)
     );
     const isBroadcast = !record.user_id && !record.target_role && !record.employee_code;
     if (matchesUser || matchesEmp || matchesRole || isBroadcast) {
@@ -32,20 +33,50 @@ function broadcastNotification(record) {
   }
 }
 
+function normalizePhoneForWhatsApp(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+}
+
 /**
- * Future-ready Email / WhatsApp / Webhook dispatcher.
- * When SMTP / WhatsApp API / Webhook URL is configured in settings or env,
- * dispatches outbound alerts without blocking the primary HTTP request.
+ * Dispatches outbound WhatsApp (Cloud API when token is set, or ready-to-send company link from 9104630598),
+ * Email, and Webhook integrations without blocking the primary HTTP request.
  */
-async function dispatchExternalChannels(notification, settings) {
+async function dispatchExternalChannels(notification, settings, options = {}) {
   let emailStatus = 'disabled';
   let whatsappStatus = 'disabled';
+  const companyWa = (settings && settings.company_whatsapp_number) || '9104630598';
 
   if (settings && Number(settings.email_enabled)) {
     emailStatus = process.env.SMTP_HOST ? 'queued' : 'ready_needs_smtp_env';
   }
+
   if (settings && Number(settings.whatsapp_enabled)) {
-    whatsappStatus = process.env.WHATSAPP_API_TOKEN ? 'queued' : 'ready_needs_whatsapp_env';
+    const recipientPhone = normalizePhoneForWhatsApp(options.recipientPhone || '');
+    const waText = options.whatsappText || notification.message;
+
+    if (process.env.WHATSAPP_API_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID && recipientPhone) {
+      whatsappStatus = 'sent_cloud_api';
+      fetch(`https://graph.facebook.com/v20.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.WHATSAPP_API_TOKEN}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: recipientPhone,
+          type: 'text',
+          text: { body: `[From Company WhatsApp: ${companyWa}]\n${waText}` }
+        })
+      }).catch(() => {});
+    } else if (options.sendWhatsApp) {
+      whatsappStatus = `ready_from_${companyWa}`;
+    } else {
+      whatsappStatus = `enabled_${companyWa}`;
+    }
   }
 
   const webhookUrl = (settings && settings.webhook_url) || process.env.NOTIFICATION_WEBHOOK_URL || '';
@@ -59,6 +90,9 @@ async function dispatchExternalChannels(notification, settings) {
         message: notification.message,
         severity: notification.severity,
         employee_code: notification.employee_code,
+        company_whatsapp: companyWa,
+        recipient_phone: options.recipientPhone || '',
+        whatsapp_text: options.whatsappText || '',
         created_at: notification.created_at
       })
     }).catch(() => {});
@@ -74,13 +108,22 @@ async function createNotification({
   type,
   title,
   message,
-  severity = 'info'
+  severity = 'info',
+  sendWhatsApp = false,
+  recipientPhone = '',
+  whatsappText = ''
 }) {
-  const settings = await get('SELECT email_enabled, whatsapp_enabled, webhook_url FROM office_settings WHERE id = 1');
+  const settings = await get(
+    'SELECT email_enabled, whatsapp_enabled, webhook_url, company_whatsapp_number FROM office_settings WHERE id = 1'
+  );
   const nowIso = new Date().toISOString();
 
   const tempRecord = { type, title, message, severity, employee_code: employeeCode, created_at: nowIso };
-  const { emailStatus, whatsappStatus } = await dispatchExternalChannels(tempRecord, settings);
+  const { emailStatus, whatsappStatus } = await dispatchExternalChannels(tempRecord, settings, {
+    sendWhatsApp,
+    recipientPhone,
+    whatsappText
+  });
 
   const res = await insert(
     `INSERT INTO notifications (
@@ -96,12 +139,12 @@ async function createNotification({
   return created;
 }
 
-async function getNotificationsForUser(user, limit = 50) {
-  const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
-  if (user.role === 'super_admin' || user.role === 'admin') {
+async function getNotificationsForUser(user, limit = 60) {
+  const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 60));
+  if (['super_admin', 'admin', 'hr'].includes(user.role)) {
     return all(
       `SELECT * FROM notifications
-       WHERE target_role IN ('admin', 'super_admin') OR user_id = ?
+       WHERE target_role IN ('admin', 'super_admin', 'hr') OR user_id = ?
        ORDER BY id DESC LIMIT ?`,
       [user.id, safeLimit]
     );
@@ -125,5 +168,6 @@ async function getNotificationsForUser(user, limit = 50) {
 module.exports = {
   addSseClient,
   createNotification,
-  getNotificationsForUser
+  getNotificationsForUser,
+  normalizePhoneForWhatsApp
 };

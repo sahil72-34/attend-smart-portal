@@ -28,7 +28,12 @@ router.get('/settings', authenticate, async (req, res) => {
         authorized_ips_list: parsedIps,
         enforce_office_network: Boolean(Number(settings.enforce_office_network)),
         email_enabled: Boolean(Number(settings.email_enabled)),
-        whatsapp_enabled: Boolean(Number(settings.whatsapp_enabled))
+        whatsapp_enabled: Boolean(Number(settings.whatsapp_enabled)),
+        auto_waive_first_penalty: Boolean(Number(settings.auto_waive_first_penalty ?? 1)),
+        whatsapp_on_second_penalty: Boolean(Number(settings.whatsapp_on_second_penalty ?? 1)),
+        whatsapp_on_third_penalty: Boolean(Number(settings.whatsapp_on_third_penalty ?? 1)),
+        auto_mark_absent_enabled: Boolean(Number(settings.auto_mark_absent_enabled ?? 0)),
+        auto_checkout_enabled: Boolean(Number(settings.auto_checkout_enabled ?? 0))
       },
       your_ip: clientIp
     });
@@ -38,7 +43,7 @@ router.get('/settings', authenticate, async (req, res) => {
   }
 });
 
-router.put('/settings', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.put('/settings', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const current = await get('SELECT * FROM office_settings WHERE id = 1');
     const companyName = String(req.body.company_name ?? current.company_name).trim() || 'AttendX Technologies';
@@ -72,6 +77,27 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin'), async
     const emailEnabled = req.body.email_enabled !== undefined ? (req.body.email_enabled ? 1 : 0) : current.email_enabled;
     const whatsappEnabled = req.body.whatsapp_enabled !== undefined ? (req.body.whatsapp_enabled ? 1 : 0) : current.whatsapp_enabled;
     const webhookUrl = String(req.body.webhook_url ?? current.webhook_url).trim();
+
+    const companyWaNumber = String(req.body.company_whatsapp_number ?? current.company_whatsapp_number ?? '9104630598').trim() || '9104630598';
+    const autoWaiveFirst = req.body.auto_waive_first_penalty !== undefined
+      ? (req.body.auto_waive_first_penalty ? 1 : 0)
+      : (current.auto_waive_first_penalty ?? 1);
+    const waOnSecond = req.body.whatsapp_on_second_penalty !== undefined
+      ? (req.body.whatsapp_on_second_penalty ? 1 : 0)
+      : (current.whatsapp_on_second_penalty ?? 1);
+    const waOnThird = req.body.whatsapp_on_third_penalty !== undefined
+      ? (req.body.whatsapp_on_third_penalty ? 1 : 0)
+      : (current.whatsapp_on_third_penalty ?? 1);
+    const autoMarkAbsent = req.body.auto_mark_absent_enabled !== undefined
+      ? (req.body.auto_mark_absent_enabled ? 1 : 0)
+      : (current.auto_mark_absent_enabled ?? 0);
+    const autoMarkAbsentAfter = String(req.body.auto_mark_absent_after ?? current.auto_mark_absent_after ?? '12:00').trim();
+    const autoCheckout = req.body.auto_checkout_enabled !== undefined
+      ? (req.body.auto_checkout_enabled ? 1 : 0)
+      : (current.auto_checkout_enabled ?? 0);
+    const autoCheckoutTime = String(req.body.auto_checkout_time ?? current.auto_checkout_time ?? '19:30').trim();
+    const workingDays = String(req.body.working_days ?? current.working_days ?? 'Mon,Tue,Wed,Thu,Fri,Sat').trim();
+
     const nowIso = new Date().toISOString();
 
     await run(
@@ -79,12 +105,17 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin'), async
         company_name = ?, office_start_time = ?, office_end_time = ?, grace_period_minutes = ?,
         timezone = ?, office_wifi_label = ?, authorized_ips = ?, enforce_office_network = ?,
         currency_symbol = ?, late_penalty_amount = ?, helmet_penalty_amount = ?, seatbelt_penalty_amount = ?,
-        repeat_violation_threshold = ?, email_enabled = ?, whatsapp_enabled = ?, webhook_url = ?, updated_at = ?
+        repeat_violation_threshold = ?, email_enabled = ?, whatsapp_enabled = ?, webhook_url = ?,
+        company_whatsapp_number = ?, auto_waive_first_penalty = ?, whatsapp_on_second_penalty = ?,
+        whatsapp_on_third_penalty = ?, auto_mark_absent_enabled = ?, auto_mark_absent_after = ?,
+        auto_checkout_enabled = ?, auto_checkout_time = ?, working_days = ?, updated_at = ?
        WHERE id = 1`,
       [
         companyName, officeStart, officeEnd, graceMin, timezone, wifiLabel,
         JSON.stringify(ipsList), enforceNet, currencySymbol, latePen, helmetPen, seatbeltPen,
-        repeatThreshold, emailEnabled, whatsappEnabled, webhookUrl, nowIso
+        repeatThreshold, emailEnabled, whatsappEnabled, webhookUrl,
+        companyWaNumber, autoWaiveFirst, waOnSecond, waOnThird,
+        autoMarkAbsent, autoMarkAbsentAfter, autoCheckout, autoCheckoutTime, workingDays, nowIso
       ]
     );
 
@@ -93,7 +124,7 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin'), async
       action: 'SETTINGS_UPDATED',
       entityType: 'office_settings',
       entityId: 1,
-      details: `Updated office settings (${officeStart}-${officeEnd}, grace ${graceMin}m, enforceNet=${enforceNet})`
+      details: `Updated settings (${officeStart}-${officeEnd}, grace ${graceMin}m, WA=${companyWaNumber}, autoAbsent=${autoMarkAbsent})`
     });
 
     const updated = await get('SELECT * FROM office_settings WHERE id = 1');
@@ -103,7 +134,12 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin'), async
         authorized_ips_list: ipsList,
         enforce_office_network: Boolean(Number(updated.enforce_office_network)),
         email_enabled: Boolean(Number(updated.email_enabled)),
-        whatsapp_enabled: Boolean(Number(updated.whatsapp_enabled))
+        whatsapp_enabled: Boolean(Number(updated.whatsapp_enabled)),
+        auto_waive_first_penalty: Boolean(Number(updated.auto_waive_first_penalty)),
+        whatsapp_on_second_penalty: Boolean(Number(updated.whatsapp_on_second_penalty)),
+        whatsapp_on_third_penalty: Boolean(Number(updated.whatsapp_on_third_penalty)),
+        auto_mark_absent_enabled: Boolean(Number(updated.auto_mark_absent_enabled)),
+        auto_checkout_enabled: Boolean(Number(updated.auto_checkout_enabled))
       }
     });
   } catch (err) {
@@ -149,8 +185,8 @@ router.get('/notifications/stream', authenticate, (req, res) => {
 
 router.post('/notifications/read-all', authenticate, async (req, res) => {
   try {
-    if (req.user.role === 'admin' || req.user.role === 'super_admin') {
-      await run(`UPDATE notifications SET is_read = 1 WHERE target_role IN ('admin', 'super_admin') OR user_id = ?`, [req.user.id]);
+    if (['admin', 'super_admin', 'hr'].includes(req.user.role)) {
+      await run(`UPDATE notifications SET is_read = 1 WHERE target_role IN ('admin', 'super_admin', 'hr') OR user_id = ?`, [req.user.id]);
     } else if (req.user.role === 'employee') {
       await run(`UPDATE notifications SET is_read = 1 WHERE user_id = ? OR employee_code = ?`, [req.user.id, req.user.employee_code || '__none__']);
     } else {
@@ -175,7 +211,7 @@ router.patch('/notifications/:id/read', authenticate, async (req, res) => {
 });
 
 // ==================== AUDIT LOGS & BACKUPS ====================
-router.get('/audit-logs', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.get('/audit-logs', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const rows = await all('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200');
     res.json({ logs: rows });
@@ -227,7 +263,7 @@ async function createDatabaseBackup(actorUsername = 'system') {
   return { filename, size_bytes: Buffer.byteLength(content, 'utf8'), record_summary: summary, snapshot };
 }
 
-router.get('/backups', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.get('/backups', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const rows = await all('SELECT * FROM backups ORDER BY id DESC LIMIT 50');
     res.json({ backups: rows });
@@ -237,7 +273,7 @@ router.get('/backups', authenticate, requireRole('admin', 'super_admin'), async 
   }
 });
 
-router.post('/backups', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.post('/backups', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const backup = await createDatabaseBackup(req.user.username);
     await logAudit({
@@ -260,7 +296,7 @@ router.post('/backups', authenticate, requireRole('admin', 'super_admin'), async
   }
 });
 
-router.get('/backups/:filename/download', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.get('/backups/:filename/download', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const safeName = path.basename(req.params.filename);
     if (!/^attendx-backup-[\w-]+\.json$/.test(safeName)) {
@@ -269,7 +305,6 @@ router.get('/backups/:filename/download', authenticate, requireRole('admin', 'su
     const backupDir = getBackupDir();
     const filePath = path.join(backupDir, safeName);
     if (!fs.existsSync(filePath)) {
-      // On ephemeral serverless filesystems, generate a live JSON export on the fly
       const live = await createDatabaseBackup(req.user.username);
       res.setHeader('Content-Disposition', `attachment; filename="${live.filename}"`);
       res.setHeader('Content-Type', 'application/json');

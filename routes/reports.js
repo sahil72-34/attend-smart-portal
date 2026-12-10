@@ -4,6 +4,7 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { getPartsInTimezone, getDateRangeBounds } = require('../utils/time');
 
 const router = express.Router();
+const VALID_STATUSES = ['P', 'A', 'L', 'HD', 'WFH', 'OL'];
 
 router.get('/attendance', authenticate, async (req, res) => {
   try {
@@ -11,7 +12,7 @@ router.get('/attendance', authenticate, async (req, res) => {
     const tz = settings?.timezone || 'Asia/Kolkata';
     const today = getPartsInTimezone(new Date(), tz).dateStr;
 
-    const period = String(req.query.period || 'monthly'); // daily | weekly | monthly | custom
+    const period = String(req.query.period || 'monthly');
     const baseDate = req.query.date || today;
     const bounds = getDateRangeBounds(period, baseDate, tz);
     const from = req.query.from || bounds.from;
@@ -33,7 +34,7 @@ router.get('/attendance', authenticate, async (req, res) => {
       conditions.push('a.employee_code = ?');
       params.push(req.user.employee_code || '__none__');
     }
-    if (status && ['P', 'A', 'L'].includes(status)) {
+    if (status && VALID_STATUSES.includes(status)) {
       conditions.push('a.status = ?');
       params.push(status);
     }
@@ -68,18 +69,25 @@ router.get('/attendance', authenticate, async (req, res) => {
     const employeeSummary = filteredEmps.map((emp) => {
       const empRows = records.filter((r) => r.employee_code === emp.emp_code);
       const present = empRows.filter((r) => r.status === 'P').length;
+      const wfh = empRows.filter((r) => r.status === 'WFH').length;
       const absent = empRows.filter((r) => r.status === 'A').length;
       const late = empRows.filter((r) => r.status === 'L').length;
+      const halfDay = empRows.filter((r) => r.status === 'HD').length;
+      const onLeave = empRows.filter((r) => r.status === 'OL').length;
       const hours = Math.round(empRows.reduce((s, r) => s + Number(r.working_hours || 0), 0) * 100) / 100;
-      const total = present + absent + late;
-      const pct = total ? Math.round(((present + late * 0.5) / total) * 100) : 0;
+      const total = present + wfh + absent + late + halfDay;
+      const pct = total ? Math.round(((present + wfh + (late + halfDay) * 0.5) / total) * 100) : 0;
+      const lastRec = empRows[0] || null;
       return {
         emp_code: emp.emp_code,
         name: emp.name,
         department: emp.department,
-        present,
+        present: present + wfh,
         absent,
         late,
+        half_day: halfDay,
+        on_leave: onLeave,
+        last_marked_time: lastRec ? (lastRec.check_in_hhmm || lastRec.marked_time || '-') : '-',
         total_hours: hours,
         attendance_pct: pct
       };
@@ -98,7 +106,7 @@ router.get('/attendance', authenticate, async (req, res) => {
   }
 });
 
-router.get('/safety', authenticate, requireRole('admin', 'super_admin', 'guard', 'employee'), async (req, res) => {
+router.get('/safety', authenticate, requireRole('admin', 'super_admin', 'hr', 'guard', 'employee'), async (req, res) => {
   try {
     const settings = await get('SELECT timezone FROM office_settings WHERE id = 1');
     const tz = settings?.timezone || 'Asia/Kolkata';

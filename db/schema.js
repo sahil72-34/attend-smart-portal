@@ -1,4 +1,17 @@
-const { exec, getDbDriver } = require('./index');
+const { exec, all, getDbDriver } = require('./index');
+
+async function ensureColumn(tableName, colName, colDef) {
+  const isPg = getDbDriver() === 'postgres';
+  if (isPg) {
+    await exec(`ALTER TABLE ${tableName} ADD COLUMN IF NOT EXISTS ${colName} ${colDef};`);
+    return;
+  }
+  const cols = await all(`PRAGMA table_info(${tableName})`);
+  const exists = cols.some((c) => c.name === colName);
+  if (!exists) {
+    await exec(`ALTER TABLE ${tableName} ADD COLUMN ${colName} ${colDef};`);
+  }
+}
 
 async function createSchema() {
   const isPg = getDbDriver() === 'postgres';
@@ -54,8 +67,17 @@ async function createSchema() {
       seatbelt_penalty_amount REAL NOT NULL DEFAULT 500,
       repeat_violation_threshold INTEGER NOT NULL DEFAULT 3,
       email_enabled INTEGER NOT NULL DEFAULT 0,
-      whatsapp_enabled INTEGER NOT NULL DEFAULT 0,
+      whatsapp_enabled INTEGER NOT NULL DEFAULT 1,
       webhook_url TEXT NOT NULL DEFAULT '',
+      company_whatsapp_number TEXT NOT NULL DEFAULT '9104630598',
+      auto_waive_first_penalty INTEGER NOT NULL DEFAULT 1,
+      whatsapp_on_second_penalty INTEGER NOT NULL DEFAULT 1,
+      whatsapp_on_third_penalty INTEGER NOT NULL DEFAULT 1,
+      auto_mark_absent_enabled INTEGER NOT NULL DEFAULT 0,
+      auto_mark_absent_after TEXT NOT NULL DEFAULT '12:00',
+      auto_checkout_enabled INTEGER NOT NULL DEFAULT 0,
+      auto_checkout_time TEXT NOT NULL DEFAULT '19:30',
+      working_days TEXT NOT NULL DEFAULT 'Mon,Tue,Wed,Thu,Fri,Sat',
       updated_at TEXT NOT NULL DEFAULT ${tsDefault}
     );
 
@@ -67,6 +89,7 @@ async function createSchema() {
       check_out_time TEXT DEFAULT NULL,
       check_in_hhmm TEXT DEFAULT NULL,
       check_out_hhmm TEXT DEFAULT NULL,
+      marked_time TEXT DEFAULT NULL,
       status TEXT NOT NULL DEFAULT 'P',
       late_minutes INTEGER NOT NULL DEFAULT 0,
       working_hours REAL NOT NULL DEFAULT 0,
@@ -121,6 +144,9 @@ async function createSchema() {
       status TEXT NOT NULL DEFAULT 'pending',
       repeat_count INTEGER NOT NULL DEFAULT 1,
       is_repeat_offender INTEGER NOT NULL DEFAULT 0,
+      tier_action TEXT NOT NULL DEFAULT 'pending_review',
+      whatsapp_dispatched INTEGER NOT NULL DEFAULT 0,
+      whatsapp_message TEXT NOT NULL DEFAULT '',
       reason TEXT NOT NULL DEFAULT '',
       admin_notes TEXT NOT NULL DEFAULT '',
       reviewed_by TEXT DEFAULT NULL,
@@ -175,6 +201,21 @@ async function createSchema() {
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
   `);
+
+  // Safe incremental column migrations for existing databases
+  await ensureColumn('office_settings', 'company_whatsapp_number', "TEXT NOT NULL DEFAULT '9104630598'");
+  await ensureColumn('office_settings', 'auto_waive_first_penalty', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureColumn('office_settings', 'whatsapp_on_second_penalty', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureColumn('office_settings', 'whatsapp_on_third_penalty', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureColumn('office_settings', 'auto_mark_absent_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('office_settings', 'auto_mark_absent_after', "TEXT NOT NULL DEFAULT '12:00'");
+  await ensureColumn('office_settings', 'auto_checkout_enabled', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('office_settings', 'auto_checkout_time', "TEXT NOT NULL DEFAULT '19:30'");
+  await ensureColumn('office_settings', 'working_days', "TEXT NOT NULL DEFAULT 'Mon,Tue,Wed,Thu,Fri,Sat'");
+  await ensureColumn('attendance', 'marked_time', 'TEXT DEFAULT NULL');
+  await ensureColumn('penalties', 'tier_action', "TEXT NOT NULL DEFAULT 'pending_review'");
+  await ensureColumn('penalties', 'whatsapp_dispatched', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('penalties', 'whatsapp_message', "TEXT NOT NULL DEFAULT ''");
 }
 
 module.exports = { createSchema };

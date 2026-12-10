@@ -38,7 +38,7 @@ router.get('/', authenticate, async (req, res) => {
   }
 });
 
-router.post('/', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const empCode = String(req.body.emp_code || req.body.id || '').trim();
     const name = String(req.body.name || '').trim();
@@ -99,7 +99,7 @@ router.post('/', authenticate, requireRole('admin', 'super_admin'), async (req, 
   }
 });
 
-router.put('/:code', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.put('/:code', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const code = String(req.params.code).trim();
     const existing = await get('SELECT * FROM employees WHERE emp_code = ?', [code]);
@@ -135,7 +135,7 @@ router.put('/:code', authenticate, requireRole('admin', 'super_admin'), async (r
   }
 });
 
-router.delete('/:code', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.delete('/:code', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const code = String(req.params.code).trim();
     const existing = await get('SELECT * FROM employees WHERE emp_code = ?', [code]);

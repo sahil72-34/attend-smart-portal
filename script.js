@@ -233,24 +233,24 @@ function configureRoleUI() {
   });
 
   // Role-specific sections visibility
-  const isAdmin = u.role === 'admin' || u.role === 'super_admin';
+  const isManager = ['admin', 'super_admin', 'hr'].includes(u.role);
   const isEmployee = u.role === 'employee';
   const isGuard = u.role === 'guard';
 
   document.getElementById('employeeQuickCard').classList.toggle('hidden', !isEmployee);
   document.getElementById('guardQuickCard').classList.toggle('hidden', !isGuard);
 
-  document.getElementById('adminAttendanceStats').classList.toggle('hidden', !isAdmin);
-  document.getElementById('adminRegisterCard').classList.toggle('hidden', !isAdmin);
+  document.getElementById('adminAttendanceStats').classList.toggle('hidden', !isManager);
+  document.getElementById('adminRegisterCard').classList.toggle('hidden', !isManager);
   document.getElementById('employeeHistoryCard').classList.toggle('hidden', !isEmployee);
   document.getElementById('selfAttendancePanel').classList.toggle('hidden', isGuard);
 
   document.getElementById('guardVerifyCard').classList.toggle('hidden', isEmployee);
-  document.getElementById('adminManualPenaltyCard').classList.toggle('hidden', !isAdmin);
+  document.getElementById('adminManualPenaltyCard').classList.toggle('hidden', !isManager);
 
-  // Check for legacy localStorage data (Admin only)
+  // Check for legacy localStorage data (Admin/HR)
   const hasLegacy = Boolean(localStorage.getItem('att_members') || localStorage.getItem('att_records'));
-  document.getElementById('legacyMigrateBtn').classList.toggle('hidden', !(isAdmin && hasLegacy));
+  document.getElementById('legacyMigrateBtn').classList.toggle('hidden', !(isManager && hasLegacy));
 }
 
 function updateNetworkPill() {
@@ -335,7 +335,7 @@ async function loadDashboard() {
   }
 
   const kpiWrap = document.getElementById('overviewKpis');
-  if (role === 'admin' || role === 'super_admin') {
+  if (['admin', 'super_admin', 'hr'].includes(role)) {
     const k = attSummary.kpis;
     const sk = safeDash.kpis;
     kpiWrap.innerHTML = `
@@ -605,6 +605,19 @@ function renderSelfAttendanceTags(todayRec, noLinkedEmp = false) {
   }
 }
 
+function formatStatusBadge(st) {
+  const map = {
+    P: { cls: 'badge-green', label: 'Present' },
+    A: { cls: 'badge-red', label: 'Absent' },
+    L: { cls: 'badge-amber', label: 'Late' },
+    HD: { cls: 'badge-purple', label: 'Half Day' },
+    WFH: { cls: 'badge-blue', label: 'WFH' },
+    OL: { cls: 'badge-muted', label: 'On Leave' }
+  };
+  const item = map[st] || { cls: 'badge-muted', label: st || 'Unmarked' };
+  return `<span class="badge ${item.cls}">${item.label}</span>`;
+}
+
 function renderAdminAttendanceTable() {
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
   const rows = (state.attendanceData?.register || []).filter((m) =>
@@ -618,21 +631,26 @@ function renderAdminAttendanceTable() {
     const rec = m.todayRecord || {};
     const st = m.todayStatus || '';
     const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
-    const times = rec.check_in_hhmm
-      ? `${esc(rec.check_in_hhmm)} → ${esc(rec.check_out_hhmm || 'Active')}`
-      : '<span class="muted-sm">Manual / Unmarked</span>';
+    const timeBadge = rec.check_in_hhmm
+      ? `<span class="badge badge-blue"><i class="fa-regular fa-clock"></i> ${esc(rec.check_in_hhmm)}${rec.check_out_hhmm ? ` → ${esc(rec.check_out_hhmm)}` : ''}</span>`
+      : rec.marked_time
+        ? `<span class="badge badge-muted"><i class="fa-regular fa-clock"></i> Marked ${esc(rec.marked_time)}</span>`
+        : '<span class="muted-sm">Not Marked</span>';
     return `
       <tr>
         <td><strong>${esc(m.emp_code)}</strong></td>
         <td>${esc(m.name)}</td>
         <td>${esc(m.department)}</td>
-        <td>${times}</td>
+        <td>${timeBadge}</td>
         <td>${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
         <td>
           <div class="status-group">
-            <button class="st-btn ${st === 'P' ? 'active-P' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'P')">Present</button>
-            <button class="st-btn ${st === 'A' ? 'active-A' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'A')">Absent</button>
-            <button class="st-btn ${st === 'L' ? 'active-L' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'L')">Late</button>
+            <button class="st-btn ${st === 'P' ? 'active-P' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'P')" title="Present">P</button>
+            <button class="st-btn ${st === 'A' ? 'active-A' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'A')" title="Absent">A</button>
+            <button class="st-btn ${st === 'L' ? 'active-L' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'L')" title="Late">L</button>
+            <button class="st-btn ${st === 'HD' ? 'active-HD' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'HD')" title="Half Day">HD</button>
+            <button class="st-btn ${st === 'WFH' ? 'active-WFH' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'WFH')" title="Work From Home">WFH</button>
+            <button class="st-btn ${st === 'OL' ? 'active-OL' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'OL')" title="On Leave">Leave</button>
           </div>
         </td>
         <td><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
@@ -646,8 +664,8 @@ function renderEmployeeHistoryTable(history) {
     ? history.map((h) => `
       <tr>
         <td><strong>${esc(h.date)}</strong></td>
-        <td><span class="badge ${h.status === 'P' ? 'badge-green' : h.status === 'L' ? 'badge-amber' : 'badge-red'}">${h.status === 'P' ? 'Present' : h.status === 'L' ? 'Late' : 'Absent'}</span></td>
-        <td>${esc(h.check_in_hhmm || '-')}</td>
+        <td>${formatStatusBadge(h.status)}</td>
+        <td>${esc(h.check_in_hhmm || h.marked_time || '-')}</td>
         <td>${esc(h.check_out_hhmm || '-')}</td>
         <td>${h.working_hours ? `${h.working_hours} hrs` : '-'}</td>
         <td>${h.late_minutes || 0}</td>
@@ -687,15 +705,39 @@ document.getElementById('searchInput').addEventListener('input', renderAdminAtte
 
 window.markStatus = async function (empCode, status) {
   try {
-    await api('/api/attendance/manual', {
+    const res = await api('/api/attendance/manual', {
       method: 'POST',
       body: { action: 'single', employee_code: empCode, status, date: state.selectedDate }
     });
+    const labels = { P: 'Present', A: 'Absent', L: 'Late', HD: 'Half Day', WFH: 'WFH', OL: 'On Leave' };
+    if (res.penalty?.tier_action === 'auto_waived_1st') {
+      showToast(`Marked Late at ${res.marked_time} (1st time penalty waived!)`, 4000);
+    } else if (res.penalty?.tier_action === 'whatsapp_warning_2nd') {
+      showToast(`Marked Late at ${res.marked_time} — 2nd warning WhatsApp alert ready!`, 4000);
+    } else if (res.penalty?.tier_action === 'whatsapp_pay_3rd') {
+      showToast(`Marked Late at ${res.marked_time} — 3rd+ Pay Penalty WhatsApp alert triggered!`, 4500);
+    } else {
+      showToast(`Marked ${labels[status] || status} at ${res.marked_time}`);
+    }
+    await refreshNotifications();
     await loadAttendanceTab();
   } catch (err) {
     showToast(err.message);
   }
 };
+
+document.getElementById('runAutomationBtn').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/attendance/run-automation', { method: 'POST', body: {} });
+    const r = res.result;
+    showToast(r.isWorkingDay === false
+      ? `Today (${r.weekday}) is non-working day.`
+      : `Automation ran: ${r.autoMarkedAbsent} auto-absent, ${r.autoCheckedOut} auto-checkout`);
+    await loadAttendanceTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
 
 document.getElementById('markAllPresentBtn').addEventListener('click', async () => {
   try {
@@ -970,18 +1012,29 @@ document.getElementById('safetyVerifyForm').addEventListener('submit', async (e)
 });
 
 /* ==================== PENALTY MANAGEMENT TAB ==================== */
+function renderTierBadge(p) {
+  if (p.tier_action === 'auto_waived_1st') return '<span class="badge badge-green">1st Waived (Maaf)</span>';
+  if (p.tier_action === 'whatsapp_warning_2nd') return '<span class="badge badge-amber">2nd WA Warning</span>';
+  if (p.tier_action === 'whatsapp_pay_3rd') return '<span class="badge badge-red">3rd+ Pay Penalty WA</span>';
+  return '';
+}
+
 async function loadPenaltiesTab() {
   const st = document.getElementById('penFilterStatus').value;
   const cat = document.getElementById('penFilterCategory').value;
   const res = await api(`/api/penalties?status=${encodeURIComponent(st)}&category=${encodeURIComponent(cat)}`);
   state.penalties = res.penalties || [];
 
+  const waNum = res.company_whatsapp_number || '9104630598';
+  const waBadge = document.getElementById('companyWaBadge');
+  if (waBadge) waBadge.innerHTML = `<i class="fa-brands fa-whatsapp"></i> Company WA: ${esc(waNum)}`;
+
   document.getElementById('penPendingCount').textContent = res.summary.pending;
   document.getElementById('penApprovedCount').textContent = res.summary.approved;
   document.getElementById('penRepeatCount').textContent = res.summary.repeatOffenders;
   document.getElementById('penTotalAmount').textContent = `${state.currency}${res.summary.totalApprovedAmount}`;
 
-  const isAdmin = state.user.role === 'admin' || state.user.role === 'super_admin';
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
   document.getElementById('penaltiesTableBody').innerHTML = state.penalties.length
     ? state.penalties.map((p) => {
       const finalAmt = p.adjusted_amount !== null ? p.adjusted_amount : p.amount;
@@ -993,14 +1046,18 @@ async function loadPenaltiesTab() {
           <td><span class="badge badge-blue">${esc(p.category.toUpperCase())}</span></td>
           <td>
             ${esc(p.reason)}
+            ${renderTierBadge(p)}
             ${Number(p.is_repeat_offender) ? `<span class="badge badge-red">Repeat #${p.repeat_count}</span>` : `<span class="muted-sm">(#${p.repeat_count})</span>`}
           </td>
           <td><strong>${state.currency}${finalAmt}</strong></td>
           <td><span class="badge ${badgeCls}">${esc(p.status.toUpperCase())}</span></td>
           <td>${esc(p.reviewed_by || '-')}</td>
           <td>
-            ${isAdmin
-              ? `<button class="btn-outline-sm" onclick="openPenaltyReview(${p.id})"><i class="fa-solid fa-pen-to-square"></i> Review</button>`
+            ${isManager
+              ? `<div class="status-group">
+                   <button class="btn-outline-sm" onclick="openPenaltyReview(${p.id})"><i class="fa-solid fa-pen-to-square"></i> Review</button>
+                   <button class="btn-wa-sm" onclick="sendPenaltyWhatsApp(${p.id})" title="Send WhatsApp Alert from ${esc(waNum)}"><i class="fa-brands fa-whatsapp"></i> Send</button>
+                 </div>`
               : (p.admin_notes ? `<span class="muted-sm">${esc(p.admin_notes)}</span>` : '-')}
           </td>
         </tr>
@@ -1008,6 +1065,17 @@ async function loadPenaltiesTab() {
     }).join('')
     : `<tr><td colspan="8" class="muted-sm">No penalty records found.</td></tr>`;
 }
+
+window.sendPenaltyWhatsApp = async function (penaltyId) {
+  try {
+    const res = await api(`/api/penalties/${penaltyId}/whatsapp-send`, { method: 'POST', body: {} });
+    showToast('WhatsApp penalty notice logged! Opening WhatsApp...');
+    window.open(res.whatsapp_link, '_blank', 'noopener');
+    await loadPenaltiesTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
 
 document.getElementById('penFilterStatus').addEventListener('change', loadPenaltiesTab);
 document.getElementById('penFilterCategory').addEventListener('change', loadPenaltiesTab);
@@ -1361,6 +1429,15 @@ async function loadSettingsTab() {
   document.getElementById('setHelmetPenalty').value = s.helmet_penalty_amount;
   document.getElementById('setSeatbeltPenalty').value = s.seatbelt_penalty_amount;
   document.getElementById('setRepeatThreshold').value = s.repeat_violation_threshold;
+  document.getElementById('setCompanyWaNumber').value = s.company_whatsapp_number || '9104630598';
+  document.getElementById('setAutoWaiveFirst').checked = Boolean(s.auto_waive_first_penalty);
+  document.getElementById('setWaSecond').checked = Boolean(s.whatsapp_on_second_penalty);
+  document.getElementById('setWaThird').checked = Boolean(s.whatsapp_on_third_penalty);
+  document.getElementById('setWorkingDays').value = s.working_days || 'Mon,Tue,Wed,Thu,Fri,Sat';
+  document.getElementById('setAutoAbsentTime').value = s.auto_mark_absent_after || '12:00';
+  document.getElementById('setAutoCheckoutTime').value = s.auto_checkout_time || '19:30';
+  document.getElementById('setAutoAbsentEnabled').checked = Boolean(s.auto_mark_absent_enabled);
+  document.getElementById('setAutoCheckoutEnabled').checked = Boolean(s.auto_checkout_enabled);
   document.getElementById('setWebhookUrl').value = s.webhook_url || '';
   document.getElementById('setEmailEnabled').checked = Boolean(s.email_enabled);
   document.getElementById('setWhatsappEnabled').checked = Boolean(s.whatsapp_enabled);
@@ -1420,6 +1497,15 @@ document.getElementById('settingsForm').addEventListener('submit', async (e) => 
         helmet_penalty_amount: Number(document.getElementById('setHelmetPenalty').value),
         seatbelt_penalty_amount: Number(document.getElementById('setSeatbeltPenalty').value),
         repeat_violation_threshold: Number(document.getElementById('setRepeatThreshold').value),
+        company_whatsapp_number: document.getElementById('setCompanyWaNumber').value.trim() || '9104630598',
+        auto_waive_first_penalty: document.getElementById('setAutoWaiveFirst').checked,
+        whatsapp_on_second_penalty: document.getElementById('setWaSecond').checked,
+        whatsapp_on_third_penalty: document.getElementById('setWaThird').checked,
+        working_days: document.getElementById('setWorkingDays').value.trim() || 'Mon,Tue,Wed,Thu,Fri,Sat',
+        auto_mark_absent_after: document.getElementById('setAutoAbsentTime').value || '12:00',
+        auto_checkout_time: document.getElementById('setAutoCheckoutTime').value || '19:30',
+        auto_mark_absent_enabled: document.getElementById('setAutoAbsentEnabled').checked,
+        auto_checkout_enabled: document.getElementById('setAutoCheckoutEnabled').checked,
         webhook_url: document.getElementById('setWebhookUrl').value.trim(),
         email_enabled: document.getElementById('setEmailEnabled').checked,
         whatsapp_enabled: document.getElementById('setWhatsappEnabled').checked
