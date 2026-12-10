@@ -113,29 +113,12 @@ async function seedDatabase() {
     );
   }
 
-  // Preserve original AttendX demo employees if employees table is empty
-  const empCountRow = await get('SELECT COUNT(*) AS cnt FROM employees');
-  const empCount = Number(empCountRow?.cnt || 0);
-  const defaultEmployees = [
-    { code: '101', name: 'Aarav Sharma', dept: 'Sales', desig: 'Sales Executive', phone: '+91-9876543101', email: 'aarav@attendx.local' },
-    { code: '102', name: 'Priya Patel', dept: 'Accounts', desig: 'Senior Accountant', phone: '+91-9876543102', email: 'priya@attendx.local' },
-    { code: '103', name: 'Rohan Verma', dept: 'Operations', desig: 'Operations Lead', phone: '+91-9876543103', email: 'rohan@attendx.local' },
-    { code: '104', name: 'Sneha Joshi', dept: 'Support', desig: 'Support Specialist', phone: '+91-9876543104', email: 'sneha@attendx.local' },
-    { code: '105', name: 'Karan Mehta', dept: 'Logistics', desig: 'Fleet Coordinator', phone: '+91-9876543105', email: 'karan@attendx.local' }
-  ];
+  // Remove old demo employees (101-105) if present, per user roster specification
+  await run("DELETE FROM employees WHERE emp_code IN ('101', '102', '103', '104', '105')");
+  await run("DELETE FROM users WHERE username IN ('emp101', 'emp102', 'emp103', 'emp104', 'emp105')");
+  await run("DELETE FROM vehicles WHERE employee_code IN ('101', '102', '103', '104', '105')");
 
-  if (empCount === 0) {
-    for (const emp of defaultEmployees) {
-      await insert(
-        `INSERT INTO employees (emp_code, name, department, designation, phone, email)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (emp_code) DO NOTHING`,
-        [emp.code, emp.name, emp.dept, emp.desig, emp.phone, emp.email]
-      );
-    }
-  }
-
-  // Company Employees (always ensured by emp_code without overwriting existing edits)
+  // Exact 20 Company Employees
   const companyEmployees = [
     { code: '106', name: 'Dhanashree', dept: 'General', desig: 'Employee', email: 'dhanashree@attendx.local' },
     { code: '107', name: 'Disha', dept: 'General', desig: 'Employee', email: 'disha@attendx.local' },
@@ -154,7 +137,9 @@ async function seedDatabase() {
     { code: '120', name: 'Ankit', dept: 'General', desig: 'Employee', email: 'ankit@attendx.local' },
     { code: '121', name: 'Mehul', dept: 'General', desig: 'Employee', email: 'mehul@attendx.local' },
     { code: '122', name: 'Manali', dept: 'General', desig: 'Employee', email: 'manali@attendx.local' },
-    { code: '123', name: 'Shreya', dept: 'General', desig: 'Employee', email: 'shreya@attendx.local' }
+    { code: '123', name: 'Shreya', dept: 'General', desig: 'Employee', email: 'shreya@attendx.local' },
+    { code: '124', name: 'Sahil', dept: 'General', desig: 'Employee', email: 'sahil@attendx.local' },
+    { code: '125', name: 'Rina', dept: 'General', desig: 'Employee', email: 'rina@attendx.local' }
   ];
 
   const existingEmpRows = await all('SELECT emp_code FROM employees');
@@ -183,15 +168,11 @@ async function seedDatabase() {
     const adminHash = await bcrypt.hash('Admin@123', 10);
     const superHash = await bcrypt.hash('SuperAdmin@123', 10);
     const guardHash = await bcrypt.hash('Guard@123', 10);
-    const baseEmpHash = await getEmpHash();
 
     const initialUsers = [
       { username: 'superadmin', email: 'superadmin@attendx.local', hash: superHash, role: 'super_admin', name: 'Vikram Singhania', empCode: null },
       { username: 'admin', email: 'admin@attendx.local', hash: adminHash, role: 'admin', name: 'Ananya Kapoor', empCode: null },
-      { username: 'guard1', email: 'guard1@attendx.local', hash: guardHash, role: 'guard', name: 'Rajesh Kumar (Gate-1)', empCode: null },
-      { username: 'emp101', email: 'aarav@attendx.local', hash: baseEmpHash, role: 'employee', name: 'Aarav Sharma', empCode: '101' },
-      { username: 'emp102', email: 'priya@attendx.local', hash: baseEmpHash, role: 'employee', name: 'Priya Patel', empCode: '102' },
-      { username: 'emp103', email: 'rohan@attendx.local', hash: baseEmpHash, role: 'employee', name: 'Rohan Verma', empCode: '103' }
+      { username: 'guard1', email: 'guard1@attendx.local', hash: guardHash, role: 'guard', name: 'Rajesh Kumar (Gate-1)', empCode: null }
     ];
 
     for (const u of initialUsers) {
@@ -235,11 +216,9 @@ async function seedDatabase() {
   const vehCountRow = await get('SELECT COUNT(*) AS cnt FROM vehicles');
   if (Number(vehCountRow?.cnt || 0) === 0) {
     const defaultVehicles = [
-      { code: '101', type: 'bike', num: 'MH12AB1011', model: 'Honda Activa 6G', color: 'Matte Grey' },
-      { code: '102', type: 'car', num: 'MH12CD2022', model: 'Hyundai i20', color: 'White' },
-      { code: '103', type: 'bike', num: 'MH14EF3033', model: 'Royal Enfield Classic', color: 'Black' },
-      { code: '104', type: 'car', num: 'MH12GH4044', model: 'Maruti Swift', color: 'Blue' },
-      { code: '105', type: 'other', num: 'MH12JK5055', model: 'Ather 450X EV', color: 'Green' }
+      { code: '106', type: 'bike', num: 'GJ01AB1066', model: 'Honda Activa 6G', color: 'Grey' },
+      { code: '107', type: 'car', num: 'GJ01CD1077', model: 'Hyundai i20', color: 'White' },
+      { code: '124', type: 'bike', num: 'GJ01EF1244', model: 'Royal Enfield', color: 'Black' }
     ];
     for (const v of defaultVehicles) {
       await insert(

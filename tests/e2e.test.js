@@ -81,9 +81,9 @@ test('2. Role-based logins (Admin, Super Admin, Employee, Security Guard) & RBAC
   const superAdmin = await loginAs('superadmin', 'SuperAdmin@123');
   assert.equal(superAdmin.user.role, 'super_admin');
 
-  const emp = await loginAs('emp101', 'Employee@123');
+  const emp = await loginAs('emp106', 'Employee@123');
   assert.equal(emp.user.role, 'employee');
-  assert.equal(emp.user.employee_code, '101');
+  assert.equal(emp.user.employee_code, '106');
 
   const guard = await loginAs('guard1', 'Guard@123');
   assert.equal(guard.user.role, 'guard');
@@ -106,8 +106,8 @@ test('2. Role-based logins (Admin, Super Admin, Employee, Security Guard) & RBAC
 
 test('3. Server-side network verification, Check-in, Duplicate block, Late status & Check-out', async () => {
   const admin = await loginAs('admin', 'Admin@123');
-  const emp1 = await loginAs('emp101', 'Employee@123');
-  const emp2 = await loginAs('emp102', 'Employee@123');
+  const emp1 = await loginAs('emp106', 'Employee@123');
+  const emp2 = await loginAs('emp107', 'Employee@123');
 
   // Set office start time to 00:00 with 0 grace so emp101 check-in is guaranteed Late,
   // and keep authorized IP list strict to test network blocking
@@ -162,8 +162,8 @@ test('3. Server-side network verification, Check-in, Duplicate block, Late statu
   assert.equal(checkOut.status, 200);
   assert.ok(checkOut.data.record.check_out_time);
 
-  // Concurrent check-in test for emp102 & emp103
-  const emp3 = await loginAs('emp103', 'Employee@123');
+  // Concurrent check-in test for emp107 & emp108
+  const emp3 = await loginAs('emp108', 'Employee@123');
   const [c2, c3] = await Promise.all([
     reqJson('/api/attendance/check-in', { method: 'POST', cookie: emp2.cookie, headers: { 'x-forwarded-for': '192.168.10.88' }, body: {} }),
     reqJson('/api/attendance/check-in', { method: 'POST', cookie: emp3.cookie, headers: { 'x-forwarded-for': '192.168.10.89' }, body: {} })
@@ -174,21 +174,20 @@ test('3. Server-side network verification, Check-in, Duplicate block, Late statu
 
 test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review & Notifications', async () => {
   const guard = await loginAs('guard1', 'Guard@123');
-  const admin = await loginAs('admin', 'Admin@123');
-  const emp1 = await loginAs('emp101', 'Employee@123');
+  const emp1 = await loginAs('emp106', 'Employee@123');
 
   // Guard searches vehicle number
-  const lookup = await reqJson('/api/safety/lookup?q=MH12AB1011', { cookie: guard.cookie });
+  const lookup = await reqJson('/api/safety/lookup?q=GJ01AB1066', { cookie: guard.cookie });
   assert.equal(lookup.status, 200);
-  assert.equal(lookup.data.results[0].emp_code, '101');
+  assert.equal(lookup.data.results[0].emp_code, '106');
 
   // Helmet Worn (compliant)
   const helmetOk = await reqJson('/api/safety/verify', {
     method: 'POST',
     cookie: guard.cookie,
     body: {
-      employee_code: '101',
-      vehicle_number: 'MH12AB1011',
+      employee_code: '106',
+      vehicle_number: 'GJ01AB1066',
       vehicle_type: 'bike',
       check_type: 'helmet',
       compliant: true
@@ -203,8 +202,8 @@ test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review 
     method: 'POST',
     cookie: guard.cookie,
     body: {
-      employee_code: '101',
-      vehicle_number: 'MH12AB1011',
+      employee_code: '106',
+      vehicle_number: 'GJ01AB1066',
       vehicle_type: 'bike',
       check_type: 'helmet',
       compliant: false,
@@ -221,8 +220,8 @@ test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review 
     method: 'POST',
     cookie: guard.cookie,
     body: {
-      employee_code: '101',
-      vehicle_number: 'MH12AB1011',
+      employee_code: '106',
+      vehicle_number: 'GJ01AB1066',
       vehicle_type: 'bike',
       check_type: 'helmet',
       compliant: false,
@@ -240,8 +239,8 @@ test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review 
     method: 'POST',
     cookie: guard.cookie,
     body: {
-      employee_code: '101',
-      vehicle_number: 'MH12AB1011',
+      employee_code: '106',
+      vehicle_number: 'GJ01AB1066',
       vehicle_type: 'bike',
       check_type: 'helmet',
       compliant: false,
@@ -259,8 +258,8 @@ test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review 
     method: 'POST',
     cookie: guard.cookie,
     body: {
-      employee_code: '102',
-      vehicle_number: 'MH12CD2022',
+      employee_code: '107',
+      vehicle_number: 'GJ01CD1077',
       vehicle_type: 'car',
       check_type: 'seatbelt',
       compliant: false
@@ -313,19 +312,23 @@ test('5. Reports (Daily/Monthly Attendance & Safety), Audit Logs & Backups', asy
   assert.ok(backupRes.data.backup.filename.startsWith('attendx-backup-'));
 });
 
-test('6. All 18 company employees, exact marked_time, extended statuses (HD/WFH/OL), 3x Late WA & automation', async () => {
+test('6. Exact 20 company employees (including Sahil & Rina, old demo removed), exact marked_time, statuses, 3x Late WA & automation', async () => {
   const hr = await loginAs('hr', 'Hr@123');
 
-  // Verify all 18 requested employees are seeded
+  // Verify exact 20 requested employees and NO old demo names
   const empRes = await reqJson('/api/employees', { cookie: hr.cookie });
   assert.equal(empRes.status, 200);
+  assert.equal(empRes.data.employees.length, 20);
   const names = new Set(empRes.data.employees.map((e) => e.name));
   for (const expectedName of [
     'Dhanashree', 'Disha', 'Manav', 'Dhyan', 'Mayur', 'Chandresh',
     'Aastha', 'Mudra', 'Aneri', 'Hamza', 'Pratibha', 'Priti',
-    'Janvi', 'Hemant', 'Ankit', 'Mehul', 'Manali', 'Shreya'
+    'Janvi', 'Hemant', 'Ankit', 'Mehul', 'Manali', 'Shreya', 'Sahil', 'Rina'
   ]) {
     assert.ok(names.has(expectedName), `Missing employee ${expectedName}`);
+  }
+  for (const removedName of ['Aarav Sharma', 'Priya Patel', 'Rohan Verma', 'Sneha Joshi', 'Karan Mehta']) {
+    assert.ok(!names.has(removedName), `Removed demo employee still present: ${removedName}`);
   }
 
   // Mark Dhanashree (106) Present -> exact marked_time must be recorded & returned
