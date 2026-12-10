@@ -408,3 +408,76 @@ test('6. Exact 20 company employees (including Sahil & Rina, old demo removed), 
   const adminNewLogin = await loginAs('admin', 'NewAdminPassword@123');
   assert.equal(adminNewLogin.user.username, 'admin');
 });
+
+test('7. Online Attendance mode, GPS Location verification, Regular-vs-Different Red Flag & Set Regular Location', async () => {
+  const hr = await loginAs('hr', 'Hr@123');
+  const sahil = await loginAs('emp124', 'Employee@123');
+  const rina = await loginAs('emp125', 'Employee@123');
+
+  // Online check-in without GPS must fail with 400
+  const noGps = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: sahil.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.77' },
+    body: { mode: 'online' }
+  });
+  assert.equal(noGps.status, 400);
+
+  // First Online check-in from external IP with GPS sets baseline regular location
+  const firstOnline = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: sahil.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.77' },
+    body: { mode: 'online', latitude: 23.0225, longitude: 72.5714, accuracy: 18 }
+  });
+  assert.equal(firstOnline.status, 201);
+  assert.equal(firstOnline.data.record.attendance_mode, 'online');
+  assert.equal(firstOnline.data.record.location_is_different, 0);
+
+  // Online check-out from external IP must succeed
+  const onlineOut = await reqJson('/api/attendance/check-out', {
+    method: 'POST',
+    cookie: sahil.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.77' },
+    body: {}
+  });
+  assert.equal(onlineOut.status, 200);
+
+  // Set regular location for Rina (125), then have Rina check in 11km away -> Red Flag!
+  const setReg = await reqJson('/api/attendance/set-regular-location', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { employee_code: '125', latitude: 23.0225, longitude: 72.5714 }
+  });
+  assert.equal(setReg.status, 200);
+
+  const farOnline = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: rina.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.88' },
+    body: { mode: 'online', latitude: 23.1000, longitude: 72.6500, accuracy: 25 }
+  });
+  assert.equal(farOnline.status, 201);
+  assert.equal(farOnline.data.record.attendance_mode, 'online');
+  assert.equal(farOnline.data.record.location_is_different, 1);
+  assert.ok(farOnline.data.record.location_distance_m > 5000);
+
+  // HR marks that new location as Rina's regular location -> clears red flag
+  const clearReg = await reqJson('/api/attendance/set-regular-location', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: {
+      employee_code: '125',
+      date: farOnline.data.record.date,
+      latitude: 23.1000,
+      longitude: 72.6500
+    }
+  });
+  assert.equal(clearReg.status, 200);
+
+  const summary = await reqJson(`/api/attendance/summary?date=${encodeURIComponent(farOnline.data.record.date)}`, {
+    cookie: hr.cookie
+  });
+  const rinaRow = summary.data.register.find((r) => r.emp_code === '125');
+  assert.equal(rinaRow.todayRecord.location_is_different, 0);
+});

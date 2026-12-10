@@ -267,8 +267,11 @@
               <div id="empTodayStatusLine" class="status-pill-row"></div>
             </div>
             <div class="checkin-cta-group">
-              <button id="overviewCheckInBtn" class="btn-success-lg" type="button">
-                <i class="fa-solid fa-fingerprint"></i> Check In Now
+              <button id="overviewCheckInOfflineBtn" class="btn-success-lg" type="button">
+                <i class="fa-solid fa-wifi"></i> Offline Check-In
+              </button>
+              <button id="overviewCheckInOnlineBtn" class="btn-primary" type="button" style="padding: 13px 20px; font-size: 14px;">
+                <i class="fa-solid fa-location-dot"></i> Online Check-In (GPS)
               </button>
               <button id="overviewCheckOutBtn" class="btn-amber-lg" type="button">
                 <i class="fa-solid fa-door-open"></i> Check Out
@@ -332,8 +335,11 @@
               <div id="attSelfStatusTags" class="status-pill-row"></div>
             </div>
             <div class="checkin-cta-group">
-              <button id="selfCheckInBtn" class="btn-success-lg" type="button">
-                <i class="fa-solid fa-right-to-bracket"></i> Check In
+              <button id="selfCheckInOfflineBtn" class="btn-success-lg" type="button">
+                <i class="fa-solid fa-wifi"></i> Offline Check-In
+              </button>
+              <button id="selfCheckInOnlineBtn" class="btn-primary" type="button" style="padding: 13px 20px; font-size: 14px;">
+                <i class="fa-solid fa-location-dot"></i> Online Check-In (GPS)
               </button>
               <button id="selfCheckOutBtn" class="btn-amber-lg" type="button">
                 <i class="fa-solid fa-right-from-bracket"></i> Check Out
@@ -360,14 +366,25 @@
             <div class="stat-icon"><i class="fa-solid fa-clock"></i></div>
             <div><span>Late</span><h3 id="statLate">0</h3></div>
           </div>
+          <div class="stat-card purple">
+            <div class="stat-icon"><i class="fa-solid fa-location-dot"></i></div>
+            <div><span>Online / Loc. Alerts</span><h3 id="statOnlineInfo">0 / 0</h3></div>
+          </div>
         </div>
 
         <!-- Admin Daily Register -->
         <div id="adminRegisterCard" class="card-box">
           <div class="toolbar">
-            <div class="search-box">
-              <i class="fa-solid fa-magnifying-glass"></i>
-              <input type="text" id="searchInput" placeholder="Search by ID, name, or department..." />
+            <div class="toolbar-actions">
+              <div class="search-box">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="searchInput" placeholder="Search by ID, name, or department..." />
+              </div>
+              <div class="mode-switcher" id="attModeFilterGroup">
+                <button type="button" class="mode-tab active" data-mode="all">All</button>
+                <button type="button" class="mode-tab" data-mode="offline"><i class="fa-solid fa-building"></i> Offline</button>
+                <button type="button" class="mode-tab" data-mode="online"><i class="fa-solid fa-globe"></i> Online</button>
+              </div>
             </div>
 
             <div class="toolbar-actions">
@@ -396,6 +413,7 @@
                   <th>ID</th>
                   <th>Name</th>
                   <th>Department</th>
+                  <th>Mode &amp; Location</th>
                   <th>Marked / Check-In Time</th>
                   <th>Hours</th>
                   <th>Status (<span id="selectedDateLabel">Today</span>)</th>
@@ -417,12 +435,13 @@
               <thead>
                 <tr>
                   <th>Date</th>
+                  <th>Mode</th>
                   <th>Status</th>
                   <th>Check-In</th>
                   <th>Check-Out</th>
                   <th>Working Hours</th>
                   <th>Late (mins)</th>
-                  <th>Network Verified</th>
+                  <th>Location / Network</th>
                 </tr>
               </thead>
               <tbody id="employeeHistoryBody"></tbody>

@@ -2,6 +2,7 @@ const express = require('express');
 const { get, all, run, insert } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { verifyOfficeNetwork } = require('../utils/network');
+const { isValidCoordinates, calculateDistanceMeters, formatDistance } = require('../utils/geo');
 const {
   getPartsInTimezone,
   evaluateCheckInStatus,
@@ -159,6 +160,7 @@ router.get('/summary', authenticate, async (req, res) => {
     }
 
     let presentToday = 0, absentToday = 0, lateToday = 0, otherToday = 0;
+    let onlineToday = 0, offlineToday = 0, locationAlertsToday = 0;
     const register = employees.map((emp) => {
       const todayRec = dayMap.get(emp.emp_code) || null;
       if (todayRec) {
@@ -166,6 +168,11 @@ router.get('/summary', authenticate, async (req, res) => {
         else if (todayRec.status === 'A') absentToday++;
         else if (todayRec.status === 'L') lateToday++;
         else otherToday++;
+
+        if (todayRec.attendance_mode === 'online') onlineToday++;
+        else offlineToday++;
+
+        if (Number(todayRec.location_is_different) === 1) locationAlertsToday++;
       }
       const st = empStatsMap.get(emp.emp_code) || { present: 0, absent: 0, late: 0, halfDay: 0, wfh: 0, onLeave: 0, hours: 0 };
       const pct = calcPctFromCounts(st);
@@ -207,7 +214,10 @@ router.get('/summary', authenticate, async (req, res) => {
         presentToday,
         absentToday,
         lateToday,
-        otherToday
+        otherToday,
+        onlineToday,
+        offlineToday,
+        locationAlertsToday
       },
       register,
       trend
@@ -233,10 +243,16 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
       return res.status(404).json({ error: 'Active employee record not found.' });
     }
 
+    const mode = String(req.body.mode || 'offline').trim().toLowerCase() === 'online' ? 'online' : 'offline';
+    const lat = req.body.latitude !== undefined && req.body.latitude !== null ? Number(req.body.latitude) : null;
+    const lng = req.body.longitude !== undefined && req.body.longitude !== null ? Number(req.body.longitude) : null;
+    const accuracy = req.body.accuracy !== undefined && req.body.accuracy !== null ? Number(req.body.accuracy) : null;
+    const locationLabel = String(req.body.location_label || '').trim();
+
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
     const netCheck = verifyOfficeNetwork(req, settings);
 
-    if (!netCheck.allowed) {
+    if (mode === 'offline' && !netCheck.allowed) {
       await logAudit({
         req,
         action: 'CHECKIN_BLOCKED_NETWORK',
@@ -245,9 +261,34 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
         details: `Blocked from IP ${netCheck.clientIp}`
       });
       return res.status(403).json({
-        error: `Check-in denied: Your connection (${netCheck.clientIp}) is outside the authorized company network (${netCheck.networkName}). Connect to office Wi-Fi and try again.`,
+        error: `Offline Check-in denied: Your connection (${netCheck.clientIp}) is outside the authorized company network (${netCheck.networkName}). Connect to office Wi-Fi or use Online Attendance.`,
         network: netCheck
       });
+    }
+
+    if (mode === 'online' && !isValidCoordinates(lat, lng)) {
+      return res.status(400).json({
+        error: 'Live GPS location permission is required for Online Attendance. Please allow location access and try again.'
+      });
+    }
+
+    // Compare against employee's regular online location if GPS coordinates provided
+    let locationIsDifferent = 0;
+    let locationDistanceM = null;
+    if (isValidCoordinates(lat, lng)) {
+      if (emp.usual_lat === null || emp.usual_lng === null) {
+        if (mode === 'online') {
+          await run(
+            `UPDATE employees SET usual_lat = ?, usual_lng = ?, usual_location_label = ? WHERE emp_code = ?`,
+            [lat, lng, locationLabel || 'Regular Online Location', employeeCode]
+          );
+          locationDistanceM = 0;
+        }
+      } else {
+        locationDistanceM = calculateDistanceMeters(Number(emp.usual_lat), Number(emp.usual_lng), lat, lng);
+        const radius = Number(emp.usual_radius_meters || 500);
+        locationIsDifferent = locationDistanceM > radius ? 1 : 0;
+      }
     }
 
     const now = new Date();
@@ -277,6 +318,8 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
       await run(
         `UPDATE attendance
          SET check_in_time = ?, check_in_hhmm = ?, marked_time = ?, status = ?, late_minutes = ?,
+             attendance_mode = ?, location_lat = ?, location_lng = ?, location_accuracy = ?,
+             location_label = ?, location_is_different = ?, location_distance_m = ?,
              network_verified = ?, client_ip = ?, network_rule = ?, marked_by = 'self', updated_at = ?
          WHERE id = ?`,
         [
@@ -285,9 +328,16 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
           nowParts.hhmm,
           evalRes.status,
           evalRes.lateMinutes,
+          mode,
+          isValidCoordinates(lat, lng) ? lat : null,
+          isValidCoordinates(lat, lng) ? lng : null,
+          Number.isFinite(accuracy) ? accuracy : null,
+          locationLabel,
+          locationIsDifferent,
+          locationDistanceM,
           netCheck.isAuthorizedNetwork ? 1 : 0,
           netCheck.clientIp,
-          netCheck.matchedRule || 'bypassed',
+          mode === 'online' ? 'online-gps' : (netCheck.matchedRule || 'bypassed'),
           nowIso,
           existing.id
         ]
@@ -297,8 +347,10 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
       const ins = await insert(
         `INSERT INTO attendance (
           employee_code, date, check_in_time, check_in_hhmm, marked_time, status, late_minutes,
+          attendance_mode, location_lat, location_lng, location_accuracy, location_label,
+          location_is_different, location_distance_m,
           network_verified, client_ip, network_rule, marked_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'self', ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'self', ?, ?)`,
         [
           employeeCode,
           nowParts.dateStr,
@@ -307,14 +359,33 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
           nowParts.hhmm,
           evalRes.status,
           evalRes.lateMinutes,
+          mode,
+          isValidCoordinates(lat, lng) ? lat : null,
+          isValidCoordinates(lat, lng) ? lng : null,
+          Number.isFinite(accuracy) ? accuracy : null,
+          locationLabel,
+          locationIsDifferent,
+          locationDistanceM,
           netCheck.isAuthorizedNetwork ? 1 : 0,
           netCheck.clientIp,
-          netCheck.matchedRule || 'bypassed',
+          mode === 'online' ? 'online-gps' : (netCheck.matchedRule || 'bypassed'),
           nowIso,
           nowIso
         ]
       );
       attendanceId = ins.id;
+    }
+
+    // Location difference alert for Admin / HR
+    if (mode === 'online' && locationIsDifferent === 1) {
+      await createNotification({
+        targetRole: 'hr',
+        employeeCode,
+        type: 'online_location_alert',
+        title: `Unusual Location: ${emp.name} (${employeeCode})`,
+        message: `${emp.name} checked in Online ${formatDistance(locationDistanceM)} away from their regular location at ${nowParts.hhmm}.`,
+        severity: 'danger'
+      });
     }
 
     // Notifications & 3-Tier Progressive Penalty
@@ -327,15 +398,15 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
         referenceId: attendanceId,
         violationDate: nowParts.dateStr,
         baseAmount: Number(settings.late_penalty_amount || 0),
-        reason: `Late check-in at ${nowParts.hhmm} (${evalRes.lateMinutes} min after ${settings.office_start_time})`,
+        reason: `Late ${mode} check-in at ${nowParts.hhmm} (${evalRes.lateMinutes} min after ${settings.office_start_time})`,
         settings
       });
     } else {
       await createNotification({
         employeeCode,
         type: 'checkin_confirmed',
-        title: 'Check-in Confirmed',
-        message: `Checked in on time at ${nowParts.hhmm} via ${netCheck.networkName}.`,
+        title: `${mode === 'online' ? 'Online' : 'Offline'} Check-in Confirmed`,
+        message: `Checked in on time at ${nowParts.hhmm} (${mode === 'online' ? 'GPS Location Recorded' : netCheck.networkName}).`,
         severity: 'success'
       });
     }
@@ -345,7 +416,7 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
       action: 'ATTENDANCE_CHECK_IN',
       entityType: 'attendance',
       entityId: attendanceId,
-      details: `${employeeCode} checked in at ${nowParts.hhmm} (${evalRes.status})`
+      details: `${employeeCode} ${mode} check-in at ${nowParts.hhmm} (${evalRes.status})${locationIsDifferent ? ' [LOCATION DIFFERENT]' : ''}`
     });
 
     const record = await get('SELECT * FROM attendance WHERE id = ?', [attendanceId]);
@@ -368,12 +439,6 @@ router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_
 
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
     const netCheck = verifyOfficeNetwork(req, settings);
-    if (!netCheck.allowed) {
-      return res.status(403).json({
-        error: `Check-out denied: Your IP (${netCheck.clientIp}) is not on the authorized company network.`,
-        network: netCheck
-      });
-    }
 
     const now = new Date();
     const nowParts = getPartsInTimezone(now, settings.timezone);
@@ -384,6 +449,12 @@ router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_
 
     if (!existing || !existing.check_in_time) {
       return res.status(400).json({ error: 'No check-in found for today. Please check in first.' });
+    }
+    if (existing.attendance_mode !== 'online' && !netCheck.allowed) {
+      return res.status(403).json({
+        error: `Check-out denied: Your IP (${netCheck.clientIp}) is not on the authorized company network.`,
+        network: netCheck
+      });
     }
     if (existing.check_out_time) {
       return res.status(409).json({
@@ -488,6 +559,7 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
     // Single employee status update (always captures exact timestamp)
     const employeeCode = String(req.body.employee_code || '').trim();
     const status = String(req.body.status || '').trim();
+    const modeParam = req.body.mode ? (String(req.body.mode).trim().toLowerCase() === 'online' ? 'online' : 'offline') : null;
     const notes = String(req.body.notes || '').trim();
     if (!employeeCode || !VALID_STATUSES.includes(status)) {
       return res.status(400).json({ error: `Valid employee_code and status (${VALID_STATUSES.join(', ')}) are required.` });
@@ -507,16 +579,18 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
       const nextCheckInHhmm = isCheckInStatus ? (existing.check_in_hhmm || nowParts.hhmm) : existing.check_in_hhmm;
       const nextCheckInTime = isCheckInStatus ? (existing.check_in_time || nowIso) : existing.check_in_time;
       const nextNotes = notes || existing.notes || '';
+      const nextMode = modeParam || existing.attendance_mode || 'offline';
       await run(
         `UPDATE attendance
          SET status = ?, marked_time = ?, check_in_hhmm = ?, check_in_time = ?,
-             late_minutes = ?, marked_by = ?, notes = ?, updated_at = ?
+             attendance_mode = ?, late_minutes = ?, marked_by = ?, notes = ?, updated_at = ?
          WHERE id = ?`,
         [
           status,
           nowParts.hhmm,
           nextCheckInHhmm,
           nextCheckInTime,
+          nextMode,
           evalLate.lateMinutes,
           req.user.username,
           nextNotes,
@@ -529,14 +603,15 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
       const ins = await insert(
         `INSERT INTO attendance (
           employee_code, date, check_in_time, check_in_hhmm, marked_time,
-          status, late_minutes, marked_by, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          attendance_mode, status, late_minutes, marked_by, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           employeeCode,
           date,
           isCheckInStatus ? nowIso : null,
           isCheckInStatus ? nowParts.hhmm : null,
           nowParts.hhmm,
+          modeParam || 'offline',
           status,
           evalLate.lateMinutes,
           req.user.username,
@@ -582,6 +657,45 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
   } catch (err) {
     console.error('[Manual Attendance Error]', err);
     res.status(500).json({ error: 'Failed to update attendance.' });
+  }
+});
+
+router.post('/set-regular-location', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+  try {
+    const empCode = String(req.body.employee_code || '').trim();
+    const date = String(req.body.date || '').trim();
+    const lat = Number(req.body.latitude);
+    const lng = Number(req.body.longitude);
+    const label = String(req.body.label || 'Regular Online Location').trim();
+
+    if (!empCode || !isValidCoordinates(lat, lng)) {
+      return res.status(400).json({ error: 'Valid employee_code and coordinates are required.' });
+    }
+
+    await run(
+      `UPDATE employees SET usual_lat = ?, usual_lng = ?, usual_location_label = ? WHERE emp_code = ?`,
+      [lat, lng, label, empCode]
+    );
+
+    if (date) {
+      await run(
+        `UPDATE attendance SET location_is_different = 0, location_distance_m = 0 WHERE employee_code = ? AND date = ?`,
+        [empCode, date]
+      );
+    }
+
+    await logAudit({
+      req,
+      action: 'EMPLOYEE_REGULAR_LOCATION_SET',
+      entityType: 'employee',
+      entityId: empCode,
+      details: `Set regular location (${lat.toFixed(5)}, ${lng.toFixed(5)})`
+    });
+
+    res.json({ ok: true, message: `Regular location updated for employee ${empCode}.` });
+  } catch (err) {
+    console.error('[Set Regular Location Error]', err);
+    res.status(500).json({ error: 'Failed to update regular location.' });
   }
 });
 

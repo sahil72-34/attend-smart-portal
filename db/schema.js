@@ -34,6 +34,10 @@ async function createSchema() {
       designation TEXT NOT NULL DEFAULT 'Staff',
       phone TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '',
+      usual_lat DOUBLE PRECISION DEFAULT NULL,
+      usual_lng DOUBLE PRECISION DEFAULT NULL,
+      usual_location_label TEXT NOT NULL DEFAULT '',
+      usual_radius_meters REAL NOT NULL DEFAULT 500,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT ${tsDefault}
     );
@@ -90,6 +94,13 @@ async function createSchema() {
       check_in_hhmm TEXT DEFAULT NULL,
       check_out_hhmm TEXT DEFAULT NULL,
       marked_time TEXT DEFAULT NULL,
+      attendance_mode TEXT NOT NULL DEFAULT 'offline',
+      location_lat DOUBLE PRECISION DEFAULT NULL,
+      location_lng DOUBLE PRECISION DEFAULT NULL,
+      location_accuracy REAL DEFAULT NULL,
+      location_label TEXT NOT NULL DEFAULT '',
+      location_is_different INTEGER NOT NULL DEFAULT 0,
+      location_distance_m REAL DEFAULT NULL,
       status TEXT NOT NULL DEFAULT 'P',
       late_minutes INTEGER NOT NULL DEFAULT 0,
       working_hours REAL NOT NULL DEFAULT 0,
@@ -213,6 +224,17 @@ async function createSchema() {
   await ensureColumn('office_settings', 'auto_checkout_time', "TEXT NOT NULL DEFAULT '19:30'");
   await ensureColumn('office_settings', 'working_days', "TEXT NOT NULL DEFAULT 'Mon,Tue,Wed,Thu,Fri,Sat'");
   await ensureColumn('attendance', 'marked_time', 'TEXT DEFAULT NULL');
+  await ensureColumn('attendance', 'attendance_mode', "TEXT NOT NULL DEFAULT 'offline'");
+  await ensureColumn('attendance', 'location_lat', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('attendance', 'location_lng', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('attendance', 'location_accuracy', 'REAL DEFAULT NULL');
+  await ensureColumn('attendance', 'location_label', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('attendance', 'location_is_different', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('attendance', 'location_distance_m', 'REAL DEFAULT NULL');
+  await ensureColumn('employees', 'usual_lat', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('employees', 'usual_lng', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('employees', 'usual_location_label', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('employees', 'usual_radius_meters', 'REAL NOT NULL DEFAULT 500');
   await ensureColumn('penalties', 'tier_action', "TEXT NOT NULL DEFAULT 'pending_review'");
   await ensureColumn('penalties', 'whatsapp_dispatched', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('penalties', 'whatsapp_message', "TEXT NOT NULL DEFAULT ''");

@@ -6,6 +6,7 @@ const state = {
   officeSettings: null,
   currency: '₹',
   activeTab: 'dashboardTab',
+  attModeFilter: 'all',
   selectedDate: new Date().toISOString().split('T')[0],
   attendanceData: null,
   safetyDashboard: null,
@@ -376,28 +377,33 @@ function renderEmployeeQuickCard(todayRec) {
     : '';
 
   const line = document.getElementById('empTodayStatusLine');
-  const inBtn = document.getElementById('overviewCheckInBtn');
+  const inOffBtn = document.getElementById('overviewCheckInOfflineBtn');
+  const inOnBtn = document.getElementById('overviewCheckInOnlineBtn');
   const outBtn = document.getElementById('overviewCheckOutBtn');
 
   if (!todayRec || !todayRec.check_in_time) {
     line.innerHTML = `<span class="badge badge-muted">Not Checked In Today</span>`;
-    inBtn.disabled = false;
+    inOffBtn.disabled = false;
+    inOnBtn.disabled = false;
     outBtn.disabled = true;
   } else if (!todayRec.check_out_time) {
     const statusLabel = todayRec.status === 'L' ? `Late (+${todayRec.late_minutes}m)` : 'Present';
+    const modeLabel = todayRec.attendance_mode === 'online' ? 'Online GPS' : 'Offline Office';
     line.innerHTML = `
       <span class="badge ${todayRec.status === 'L' ? 'badge-amber' : 'badge-green'}">${statusLabel}</span>
-      <span class="badge badge-blue">Checked In: ${esc(todayRec.check_in_hhmm)}</span>
+      <span class="badge badge-blue">${modeLabel} • In: ${esc(todayRec.check_in_hhmm)}</span>
     `;
-    inBtn.disabled = true;
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
     outBtn.disabled = false;
   } else {
     line.innerHTML = `
       <span class="badge badge-green">Shift Complete</span>
-      <span class="badge badge-blue">In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
+      <span class="badge badge-blue">${todayRec.attendance_mode === 'online' ? 'Online' : 'Offline'} • In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
       <span class="badge badge-amber">Worked: ${todayRec.working_hours} hrs</span>
     `;
-    inBtn.disabled = true;
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
     outBtn.disabled = true;
   }
 }
@@ -559,10 +565,7 @@ async function loadAttendanceTab() {
     renderEmployeeHistoryTable(summary.history || []);
   } else {
     document.getElementById('selectedDateLabel').textContent = state.selectedDate;
-    document.getElementById('statTotal').textContent = summary.kpis.totalMembers;
-    document.getElementById('statPresent').textContent = summary.kpis.presentToday;
-    document.getElementById('statAbsent').textContent = summary.kpis.absentToday;
-    document.getElementById('statLate').textContent = summary.kpis.lateToday;
+    updateAttendanceKpisFromRegister();
     renderAdminAttendanceTable();
 
     // If Admin also has an employee_code linked, show their status, else show admin note
@@ -573,34 +576,39 @@ async function loadAttendanceTab() {
 
 function renderSelfAttendanceTags(todayRec, noLinkedEmp = false) {
   const tags = document.getElementById('attSelfStatusTags');
-  const inBtn = document.getElementById('selfCheckInBtn');
+  const inOffBtn = document.getElementById('selfCheckInOfflineBtn');
+  const inOnBtn = document.getElementById('selfCheckInOnlineBtn');
   const outBtn = document.getElementById('selfCheckOutBtn');
 
   if (noLinkedEmp) {
-    tags.innerHTML = `<span class="badge badge-muted">Admin register mode active (use table below to manage staff attendance)</span>`;
-    inBtn.disabled = true;
+    tags.innerHTML = `<span class="badge badge-muted">Admin / HR register mode active (use table below to manage Offline &amp; Online attendance)</span>`;
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
     outBtn.disabled = true;
     return;
   }
 
   if (!todayRec || !todayRec.check_in_time) {
-    tags.innerHTML = `<span class="badge badge-muted">Awaiting Check-In Today</span>`;
-    inBtn.disabled = false;
+    tags.innerHTML = `<span class="badge badge-muted">Awaiting Check-In Today (Choose Offline or Online)</span>`;
+    inOffBtn.disabled = false;
+    inOnBtn.disabled = false;
     outBtn.disabled = true;
   } else if (!todayRec.check_out_time) {
     tags.innerHTML = `
       <span class="badge ${todayRec.status === 'L' ? 'badge-amber' : 'badge-green'}">${todayRec.status === 'L' ? 'Late' : 'Present'}</span>
-      <span class="badge badge-blue">Check-In: ${esc(todayRec.check_in_hhmm)}</span>
+      <span class="badge badge-blue">${todayRec.attendance_mode === 'online' ? 'Online GPS' : 'Offline Office'} • In: ${esc(todayRec.check_in_hhmm)}</span>
     `;
-    inBtn.disabled = true;
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
     outBtn.disabled = false;
   } else {
     tags.innerHTML = `
       <span class="badge badge-green">Completed</span>
-      <span class="badge badge-blue">In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
+      <span class="badge badge-blue">${todayRec.attendance_mode === 'online' ? 'Online' : 'Offline'} • In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
       <span class="badge badge-amber">Worked: ${todayRec.working_hours} hrs</span>
     `;
-    inBtn.disabled = true;
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
     outBtn.disabled = true;
   }
 }
@@ -630,52 +638,83 @@ function renderRowTimeBadge(rec) {
 
 function updateAttendanceKpisFromRegister() {
   const reg = state.attendanceData?.register || [];
-  let p = 0, a = 0, l = 0;
+  let p = 0, a = 0, l = 0, online = 0, alerts = 0;
   for (const m of reg) {
     if (m.todayStatus === 'P' || m.todayStatus === 'WFH') p++;
     else if (m.todayStatus === 'A') a++;
     else if (m.todayStatus === 'L') l++;
+    if (m.todayRecord?.attendance_mode === 'online') online++;
+    if (Number(m.todayRecord?.location_is_different) === 1) alerts++;
   }
   document.getElementById('statTotal').textContent = reg.length;
   document.getElementById('statPresent').textContent = p;
   document.getElementById('statAbsent').textContent = a;
   document.getElementById('statLate').textContent = l;
+  const onlineEl = document.getElementById('statOnlineInfo');
+  if (onlineEl) onlineEl.textContent = `${online} / ${alerts}`;
+}
+
+function renderModeAndLocationCell(m) {
+  const rec = m.todayRecord || {};
+  const mode = rec.attendance_mode || (m.todayStatus ? 'offline' : '');
+  const modeBadge = mode === 'online'
+    ? `<span class="badge badge-purple"><i class="fa-solid fa-globe"></i> Online</span>`
+    : mode === 'offline'
+      ? `<span class="badge badge-muted"><i class="fa-solid fa-building"></i> Offline</span>`
+      : `<span class="muted-sm">-</span>`;
+
+  if (rec.location_lat !== null && rec.location_lat !== undefined && rec.location_lng !== null && rec.location_lng !== undefined) {
+    const isDiff = Number(rec.location_is_different) === 1;
+    const btnCls = isDiff ? 'loc-btn loc-diff' : 'loc-btn';
+    const icon = isDiff ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-location-dot';
+    const label = isDiff ? 'Location Changed' : 'View Location';
+    return `<div class="status-group">${modeBadge}<button type="button" class="${btnCls}" onclick="openLocationModal('${esc(m.emp_code)}')"><i class="${icon}"></i> ${label}</button></div>`;
+  }
+  return modeBadge;
 }
 
 function renderAdminAttendanceTable() {
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
-  const rows = (state.attendanceData?.register || []).filter((m) =>
-    !q ||
-    m.emp_code.toLowerCase().includes(q) ||
-    m.name.toLowerCase().includes(q) ||
-    m.department.toLowerCase().includes(q)
-  );
+  const modeFilter = state.attModeFilter || 'all';
+  const rows = (state.attendanceData?.register || []).filter((m) => {
+    const matchesQuery = !q ||
+      m.emp_code.toLowerCase().includes(q) ||
+      m.name.toLowerCase().includes(q) ||
+      m.department.toLowerCase().includes(q);
+    if (!matchesQuery) return false;
+    if (modeFilter === 'online') return m.todayRecord?.attendance_mode === 'online';
+    if (modeFilter === 'offline') return Boolean(m.todayStatus) && m.todayRecord?.attendance_mode !== 'online';
+    return true;
+  });
 
-  document.getElementById('attendanceTableBody').innerHTML = rows.map((m) => {
-    const rec = m.todayRecord || {};
-    const st = m.todayStatus || '';
-    const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
-    return `
-      <tr data-emp-row="${esc(m.emp_code)}">
-        <td><strong>${esc(m.emp_code)}</strong></td>
-        <td>${esc(m.name)}</td>
-        <td>${esc(m.department)}</td>
-        <td class="att-time-cell">${renderRowTimeBadge(rec)}</td>
-        <td>${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
-        <td>
-          <div class="status-group">
-            <button class="st-btn ${st === 'P' ? 'active-P' : ''}" data-st="P" onclick="markStatus('${esc(m.emp_code)}', 'P')" title="Present">P</button>
-            <button class="st-btn ${st === 'A' ? 'active-A' : ''}" data-st="A" onclick="markStatus('${esc(m.emp_code)}', 'A')" title="Absent">A</button>
-            <button class="st-btn ${st === 'L' ? 'active-L' : ''}" data-st="L" onclick="markStatus('${esc(m.emp_code)}', 'L')" title="Late">L</button>
-            <button class="st-btn ${st === 'HD' ? 'active-HD' : ''}" data-st="HD" onclick="markStatus('${esc(m.emp_code)}', 'HD')" title="Half Day">HD</button>
-            <button class="st-btn ${st === 'WFH' ? 'active-WFH' : ''}" data-st="WFH" onclick="markStatus('${esc(m.emp_code)}', 'WFH')" title="Work From Home">WFH</button>
-            <button class="st-btn ${st === 'OL' ? 'active-OL' : ''}" data-st="OL" onclick="markStatus('${esc(m.emp_code)}', 'OL')" title="On Leave">Leave</button>
-          </div>
-        </td>
-        <td><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
-      </tr>
-    `;
-  }).join('');
+  document.getElementById('attendanceTableBody').innerHTML = rows.length
+    ? rows.map((m) => {
+      const rec = m.todayRecord || {};
+      const st = m.todayStatus || '';
+      const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
+      return `
+        <tr data-emp-row="${esc(m.emp_code)}">
+          <td><strong>${esc(m.emp_code)}</strong></td>
+          <td>${esc(m.name)}</td>
+          <td>${esc(m.department)}</td>
+          <td class="att-mode-cell">${renderModeAndLocationCell(m)}</td>
+          <td class="att-time-cell">${renderRowTimeBadge(rec)}</td>
+          <td>${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
+          <td>
+            <div class="status-group">
+              <button class="st-btn ${st === 'P' ? 'active-P' : ''}" data-st="P" onclick="markStatus('${esc(m.emp_code)}', 'P')" title="Present">P</button>
+              <button class="st-btn ${st === 'A' ? 'active-A' : ''}" data-st="A" onclick="markStatus('${esc(m.emp_code)}', 'A')" title="Absent">A</button>
+              <button class="st-btn ${st === 'L' ? 'active-L' : ''}" data-st="L" onclick="markStatus('${esc(m.emp_code)}', 'L')" title="Late">L</button>
+              <button class="st-btn ${st === 'HD' ? 'active-HD' : ''}" data-st="HD" onclick="markStatus('${esc(m.emp_code)}', 'HD')" title="Half Day">HD</button>
+              <button class="st-btn ${st === 'WFH' ? 'active-WFH' : ''}" data-st="WFH" onclick="markStatus('${esc(m.emp_code)}', 'WFH')" title="Work From Home">WFH</button>
+              <button class="st-btn ${st === 'OL' ? 'active-OL' : ''}" data-st="OL" onclick="markStatus('${esc(m.emp_code)}', 'OL')" title="On Leave">Leave</button>
+            </div>
+          </td>
+          <td><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
+        </tr>
+      `;
+    }).join('')
+    : `<tr><td colspan="8" class="muted-sm">No attendance records matching this filter.</td></tr>`;
 }
 
 function renderEmployeeHistoryTable(history) {
@@ -683,21 +722,56 @@ function renderEmployeeHistoryTable(history) {
     ? history.map((h) => `
       <tr>
         <td><strong>${esc(h.date)}</strong></td>
+        <td>${h.attendance_mode === 'online' ? '<span class="badge badge-purple">Online</span>' : '<span class="badge badge-muted">Offline</span>'}</td>
         <td>${formatStatusBadge(h.status)}</td>
         <td>${esc(h.check_in_hhmm || h.marked_time || '-')}</td>
         <td>${esc(h.check_out_hhmm || '-')}</td>
         <td>${h.working_hours ? `${h.working_hours} hrs` : '-'}</td>
         <td>${h.late_minutes || 0}</td>
-        <td>${Number(h.network_verified) ? '<span class="badge badge-green">Verified</span>' : '<span class="badge badge-muted">Manual/Bypass</span>'}</td>
+        <td>${h.location_lat
+          ? (Number(h.location_is_different) ? '<span class="badge badge-red">Different Location</span>' : '<span class="badge badge-green">GPS Verified</span>')
+          : (Number(h.network_verified) ? '<span class="badge badge-green">Office Wi-Fi</span>' : '<span class="badge badge-muted">Manual</span>')}</td>
       </tr>
     `).join('')
-    : `<tr><td colspan="7" class="muted-sm">No attendance records found yet.</td></tr>`;
+    : `<tr><td colspan="8" class="muted-sm">No attendance records found yet.</td></tr>`;
 }
 
-async function performCheckIn() {
+function getBrowserGpsPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      return reject(new Error('GPS Geolocation is not supported in this browser.'));
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy: Math.round(pos.coords.accuracy || 0)
+      }),
+      (err) => {
+        if (err.code === 1) {
+          reject(new Error('Location permission denied. Please allow GPS access for Online Attendance.'));
+        } else {
+          reject(new Error('Could not capture GPS location. Please enable location services and retry.'));
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
+  });
+}
+
+async function performCheckIn(mode = 'offline') {
   try {
-    const res = await api('/api/attendance/check-in', { method: 'POST', body: {} });
-    showToast(`Checked in at ${res.record.check_in_hhmm} (${res.record.status === 'L' ? 'Late' : 'On Time'})`);
+    const payload = { mode };
+    if (mode === 'online') {
+      showToast('Capturing your live GPS location...', 2000);
+      const gps = await getBrowserGpsPosition();
+      payload.latitude = gps.latitude;
+      payload.longitude = gps.longitude;
+      payload.accuracy = gps.accuracy;
+    }
+    const res = await api('/api/attendance/check-in', { method: 'POST', body: payload });
+    const diffMsg = Number(res.record?.location_is_different) === 1 ? ' — Location differs from regular!' : '';
+    showToast(`${mode === 'online' ? 'Online' : 'Offline'} check-in at ${res.record.check_in_hhmm} (${res.record.status === 'L' ? 'Late' : 'On Time'})${diffMsg}`, 3500);
     await refreshNotifications();
     await loadActiveTabData();
   } catch (err) {
@@ -716,13 +790,76 @@ async function performCheckOut() {
   }
 }
 
-document.getElementById('selfCheckInBtn').addEventListener('click', performCheckIn);
+document.getElementById('selfCheckInOfflineBtn').addEventListener('click', () => performCheckIn('offline'));
+document.getElementById('selfCheckInOnlineBtn').addEventListener('click', () => performCheckIn('online'));
 document.getElementById('selfCheckOutBtn').addEventListener('click', performCheckOut);
-document.getElementById('overviewCheckInBtn').addEventListener('click', performCheckIn);
+document.getElementById('overviewCheckInOfflineBtn').addEventListener('click', () => performCheckIn('offline'));
+document.getElementById('overviewCheckInOnlineBtn').addEventListener('click', () => performCheckIn('online'));
 document.getElementById('overviewCheckOutBtn').addEventListener('click', performCheckOut);
 document.getElementById('searchInput').addEventListener('input', renderAdminAttendanceTable);
 
-function patchAttendanceRowUI(empCode, status, rec) {
+document.querySelectorAll('#attModeFilterGroup .mode-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#attModeFilterGroup .mode-tab').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.attModeFilter = btn.dataset.mode;
+    renderAdminAttendanceTable();
+  });
+});
+
+window.openLocationModal = function (empCode) {
+  const m = (state.attendanceData?.register || []).find((r) => r.emp_code === empCode);
+  if (!m || !m.todayRecord || !m.todayRecord.location_lat) return;
+  const rec = m.todayRecord;
+  const lat = Number(rec.location_lat);
+  const lng = Number(rec.location_lng);
+  const isDiff = Number(rec.location_is_different) === 1;
+  const distText = rec.location_distance_m !== null && rec.location_distance_m !== undefined
+    ? (rec.location_distance_m >= 1000 ? `${(rec.location_distance_m / 1000).toFixed(2)} km` : `${Math.round(rec.location_distance_m)} m`)
+    : 'Baseline Set';
+
+  const pad = 0.004;
+  const osmUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${lng - pad}%2C${lat - pad}%2C${lng + pad}%2C${lat + pad}&layer=mapnik&marker=${lat}%2C${lng}`;
+  const gmapsUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+
+  openModal(`Live Location — ${m.name} (${m.emp_code})`, `
+    <div class="badge ${isDiff ? 'badge-red' : 'badge-green'}" style="width: fit-content; padding: 6px 12px;">
+      <i class="fa-solid ${isDiff ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i>
+      ${isDiff ? `DIFFERENT from Regular Location (${distText} away)` : `Matches Regular Location (${distText})`}
+    </div>
+    <p class="muted-sm" style="margin:0;">
+      <strong>Check-In Time:</strong> ${esc(rec.check_in_hhmm || rec.marked_time || '-')} &bull;
+      <strong>Coordinates:</strong> ${lat.toFixed(5)}, ${lng.toFixed(5)}
+      ${rec.location_accuracy ? ` (&plusmn;${Math.round(rec.location_accuracy)}m)` : ''}
+    </p>
+    ${m.usual_lat ? `<p class="muted-sm" style="margin:0;"><strong>Regular Location:</strong> ${Number(m.usual_lat).toFixed(5)}, ${Number(m.usual_lng).toFixed(5)}</p>` : ''}
+    <iframe src="${osmUrl}" style="width:100%;height:230px;border:1px solid var(--border);border-radius:12px;" loading="lazy"></iframe>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      <a href="${gmapsUrl}" target="_blank" rel="noopener" class="btn-primary" style="text-decoration:none;flex:1;">
+        <i class="fa-solid fa-map-location-dot"></i> Open in Google Maps
+      </a>
+      <button type="button" class="btn-outline-sm" onclick="setRegularLocationFromModal('${esc(m.emp_code)}', ${lat}, ${lng})">
+        <i class="fa-solid fa-house-circle-check"></i> Set as Regular Location
+      </button>
+    </div>
+  `);
+};
+
+window.setRegularLocationFromModal = async function (empCode, lat, lng) {
+  try {
+    const res = await api('/api/attendance/set-regular-location', {
+      method: 'POST',
+      body: { employee_code: empCode, date: state.selectedDate, latitude: lat, longitude: lng }
+    });
+    closeModal();
+    showToast(res.message);
+    await loadAttendanceTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+function patchAttendanceRowUI(empCode, status, rec, itemObj) {
   const tr = document.querySelector(`tr[data-emp-row="${CSS.escape(empCode)}"]`);
   if (!tr) return;
   tr.querySelectorAll('.st-btn').forEach((btn) => {
@@ -731,6 +868,8 @@ function patchAttendanceRowUI(empCode, status, rec) {
   });
   const timeCell = tr.querySelector('.att-time-cell');
   if (timeCell) timeCell.innerHTML = renderRowTimeBadge(rec);
+  const modeCell = tr.querySelector('.att-mode-cell');
+  if (modeCell && itemObj) modeCell.innerHTML = renderModeAndLocationCell(itemObj);
 }
 
 window.markStatus = async function (empCode, status) {
@@ -738,12 +877,16 @@ window.markStatus = async function (empCode, status) {
   const item = reg.find((m) => m.emp_code === empCode);
   const prevStatus = item ? item.todayStatus : '';
   const prevRecord = item ? item.todayRecord : null;
+  const chosenMode = state.attModeFilter === 'online'
+    ? 'online'
+    : (prevRecord?.attendance_mode || 'offline');
 
   // Instant optimistic UI update (0ms perceived lag)
   const localHHMM = new Date().toTimeString().slice(0, 5);
   const optimisticRec = {
     ...(prevRecord || {}),
     status,
+    attendance_mode: chosenMode,
     marked_time: localHHMM,
     check_in_hhmm: ['P', 'L', 'HD', 'WFH'].includes(status)
       ? (prevRecord?.check_in_hhmm || localHHMM)
@@ -752,19 +895,19 @@ window.markStatus = async function (empCode, status) {
   if (item) {
     item.todayStatus = status;
     item.todayRecord = optimisticRec;
-    patchAttendanceRowUI(empCode, status, optimisticRec);
+    patchAttendanceRowUI(empCode, status, optimisticRec, item);
     updateAttendanceKpisFromRegister();
   }
 
   try {
     const res = await api('/api/attendance/manual', {
       method: 'POST',
-      body: { action: 'single', employee_code: empCode, status, date: state.selectedDate }
+      body: { action: 'single', employee_code: empCode, status, mode: chosenMode, date: state.selectedDate }
     });
     if (item && res.record) {
       item.todayStatus = res.record.status;
       item.todayRecord = res.record;
-      patchAttendanceRowUI(empCode, res.record.status, res.record);
+      patchAttendanceRowUI(empCode, res.record.status, res.record, item);
       updateAttendanceKpisFromRegister();
     }
     const labels = { P: 'Present', A: 'Absent', L: 'Late', HD: 'Half Day', WFH: 'WFH', OL: 'On Leave' };
@@ -781,7 +924,7 @@ window.markStatus = async function (empCode, status) {
     if (item) {
       item.todayStatus = prevStatus;
       item.todayRecord = prevRecord;
-      patchAttendanceRowUI(empCode, prevStatus, prevRecord);
+      patchAttendanceRowUI(empCode, prevStatus, prevRecord, item);
       updateAttendanceKpisFromRegister();
     }
     showToast(err.message);
