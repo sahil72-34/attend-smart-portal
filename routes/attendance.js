@@ -91,8 +91,8 @@ router.get('/', authenticate, async (req, res) => {
 
 router.get('/summary', authenticate, async (req, res) => {
   try {
-    // Run regular schedule automation passively if enabled
-    await runAttendanceAutomation('auto-scheduler').catch(() => {});
+    // Run regular schedule automation passively if enabled (throttled)
+    await runAttendanceAutomation('auto-scheduler', { passive: true }).catch(() => {});
 
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
     const tz = settings?.timezone || 'Asia/Kolkata';
@@ -136,12 +136,13 @@ router.get('/summary', authenticate, async (req, res) => {
       });
     }
 
-    // Admin / Super Admin / HR summary
-    const employees = await all('SELECT * FROM employees WHERE is_active = 1 ORDER BY emp_code ASC');
-    const dayRows = await all('SELECT * FROM attendance WHERE date = ?', [selectedDate]);
+    // Admin / Super Admin / HR summary (run queries concurrently for speed)
+    const [employees, dayRows, allRows] = await Promise.all([
+      all('SELECT * FROM employees WHERE is_active = 1 ORDER BY emp_code ASC'),
+      all('SELECT * FROM attendance WHERE date = ?', [selectedDate]),
+      all('SELECT employee_code, status, working_hours, date FROM attendance')
+    ]);
     const dayMap = new Map(dayRows.map((r) => [r.employee_code, r]));
-
-    const allRows = await all('SELECT employee_code, status, working_hours, date FROM attendance');
     const empStatsMap = new Map();
     for (const r of allRows) {
       if (!empStatsMap.has(r.employee_code)) {

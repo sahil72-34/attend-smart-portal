@@ -618,6 +618,30 @@ function formatStatusBadge(st) {
   return `<span class="badge ${item.cls}">${item.label}</span>`;
 }
 
+function renderRowTimeBadge(rec) {
+  if (rec && rec.check_in_hhmm) {
+    return `<span class="badge badge-blue"><i class="fa-regular fa-clock"></i> ${esc(rec.check_in_hhmm)}${rec.check_out_hhmm ? ` → ${esc(rec.check_out_hhmm)}` : ''}</span>`;
+  }
+  if (rec && rec.marked_time) {
+    return `<span class="badge badge-muted"><i class="fa-regular fa-clock"></i> Marked ${esc(rec.marked_time)}</span>`;
+  }
+  return '<span class="muted-sm">Not Marked</span>';
+}
+
+function updateAttendanceKpisFromRegister() {
+  const reg = state.attendanceData?.register || [];
+  let p = 0, a = 0, l = 0;
+  for (const m of reg) {
+    if (m.todayStatus === 'P' || m.todayStatus === 'WFH') p++;
+    else if (m.todayStatus === 'A') a++;
+    else if (m.todayStatus === 'L') l++;
+  }
+  document.getElementById('statTotal').textContent = reg.length;
+  document.getElementById('statPresent').textContent = p;
+  document.getElementById('statAbsent').textContent = a;
+  document.getElementById('statLate').textContent = l;
+}
+
 function renderAdminAttendanceTable() {
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
   const rows = (state.attendanceData?.register || []).filter((m) =>
@@ -631,26 +655,21 @@ function renderAdminAttendanceTable() {
     const rec = m.todayRecord || {};
     const st = m.todayStatus || '';
     const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
-    const timeBadge = rec.check_in_hhmm
-      ? `<span class="badge badge-blue"><i class="fa-regular fa-clock"></i> ${esc(rec.check_in_hhmm)}${rec.check_out_hhmm ? ` → ${esc(rec.check_out_hhmm)}` : ''}</span>`
-      : rec.marked_time
-        ? `<span class="badge badge-muted"><i class="fa-regular fa-clock"></i> Marked ${esc(rec.marked_time)}</span>`
-        : '<span class="muted-sm">Not Marked</span>';
     return `
-      <tr>
+      <tr data-emp-row="${esc(m.emp_code)}">
         <td><strong>${esc(m.emp_code)}</strong></td>
         <td>${esc(m.name)}</td>
         <td>${esc(m.department)}</td>
-        <td>${timeBadge}</td>
+        <td class="att-time-cell">${renderRowTimeBadge(rec)}</td>
         <td>${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
         <td>
           <div class="status-group">
-            <button class="st-btn ${st === 'P' ? 'active-P' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'P')" title="Present">P</button>
-            <button class="st-btn ${st === 'A' ? 'active-A' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'A')" title="Absent">A</button>
-            <button class="st-btn ${st === 'L' ? 'active-L' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'L')" title="Late">L</button>
-            <button class="st-btn ${st === 'HD' ? 'active-HD' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'HD')" title="Half Day">HD</button>
-            <button class="st-btn ${st === 'WFH' ? 'active-WFH' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'WFH')" title="Work From Home">WFH</button>
-            <button class="st-btn ${st === 'OL' ? 'active-OL' : ''}" onclick="markStatus('${esc(m.emp_code)}', 'OL')" title="On Leave">Leave</button>
+            <button class="st-btn ${st === 'P' ? 'active-P' : ''}" data-st="P" onclick="markStatus('${esc(m.emp_code)}', 'P')" title="Present">P</button>
+            <button class="st-btn ${st === 'A' ? 'active-A' : ''}" data-st="A" onclick="markStatus('${esc(m.emp_code)}', 'A')" title="Absent">A</button>
+            <button class="st-btn ${st === 'L' ? 'active-L' : ''}" data-st="L" onclick="markStatus('${esc(m.emp_code)}', 'L')" title="Late">L</button>
+            <button class="st-btn ${st === 'HD' ? 'active-HD' : ''}" data-st="HD" onclick="markStatus('${esc(m.emp_code)}', 'HD')" title="Half Day">HD</button>
+            <button class="st-btn ${st === 'WFH' ? 'active-WFH' : ''}" data-st="WFH" onclick="markStatus('${esc(m.emp_code)}', 'WFH')" title="Work From Home">WFH</button>
+            <button class="st-btn ${st === 'OL' ? 'active-OL' : ''}" data-st="OL" onclick="markStatus('${esc(m.emp_code)}', 'OL')" title="On Leave">Leave</button>
           </div>
         </td>
         <td><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
@@ -703,25 +722,68 @@ document.getElementById('overviewCheckInBtn').addEventListener('click', performC
 document.getElementById('overviewCheckOutBtn').addEventListener('click', performCheckOut);
 document.getElementById('searchInput').addEventListener('input', renderAdminAttendanceTable);
 
+function patchAttendanceRowUI(empCode, status, rec) {
+  const tr = document.querySelector(`tr[data-emp-row="${CSS.escape(empCode)}"]`);
+  if (!tr) return;
+  tr.querySelectorAll('.st-btn').forEach((btn) => {
+    const st = btn.dataset.st;
+    btn.className = `st-btn${st === status ? ` active-${st}` : ''}`;
+  });
+  const timeCell = tr.querySelector('.att-time-cell');
+  if (timeCell) timeCell.innerHTML = renderRowTimeBadge(rec);
+}
+
 window.markStatus = async function (empCode, status) {
+  const reg = state.attendanceData?.register || [];
+  const item = reg.find((m) => m.emp_code === empCode);
+  const prevStatus = item ? item.todayStatus : '';
+  const prevRecord = item ? item.todayRecord : null;
+
+  // Instant optimistic UI update (0ms perceived lag)
+  const localHHMM = new Date().toTimeString().slice(0, 5);
+  const optimisticRec = {
+    ...(prevRecord || {}),
+    status,
+    marked_time: localHHMM,
+    check_in_hhmm: ['P', 'L', 'HD', 'WFH'].includes(status)
+      ? (prevRecord?.check_in_hhmm || localHHMM)
+      : (prevRecord?.check_in_hhmm || null)
+  };
+  if (item) {
+    item.todayStatus = status;
+    item.todayRecord = optimisticRec;
+    patchAttendanceRowUI(empCode, status, optimisticRec);
+    updateAttendanceKpisFromRegister();
+  }
+
   try {
     const res = await api('/api/attendance/manual', {
       method: 'POST',
       body: { action: 'single', employee_code: empCode, status, date: state.selectedDate }
     });
+    if (item && res.record) {
+      item.todayStatus = res.record.status;
+      item.todayRecord = res.record;
+      patchAttendanceRowUI(empCode, res.record.status, res.record);
+      updateAttendanceKpisFromRegister();
+    }
     const labels = { P: 'Present', A: 'Absent', L: 'Late', HD: 'Half Day', WFH: 'WFH', OL: 'On Leave' };
     if (res.penalty?.tier_action === 'auto_waived_1st') {
-      showToast(`Marked Late at ${res.marked_time} (1st time penalty waived!)`, 4000);
+      showToast(`Marked Late at ${res.marked_time} (1st time penalty waived!)`, 3500);
     } else if (res.penalty?.tier_action === 'whatsapp_warning_2nd') {
-      showToast(`Marked Late at ${res.marked_time} — 2nd warning WhatsApp alert ready!`, 4000);
+      showToast(`Marked Late at ${res.marked_time} — 2nd warning WhatsApp alert ready!`, 3500);
     } else if (res.penalty?.tier_action === 'whatsapp_pay_3rd') {
-      showToast(`Marked Late at ${res.marked_time} — 3rd+ Pay Penalty WhatsApp alert triggered!`, 4500);
+      showToast(`Marked Late at ${res.marked_time} — 3rd+ Pay Penalty WhatsApp alert triggered!`, 4000);
     } else {
-      showToast(`Marked ${labels[status] || status} at ${res.marked_time}`);
+      showToast(`Marked ${labels[status] || status} at ${res.marked_time}`, 1800);
     }
-    await refreshNotifications();
-    await loadAttendanceTab();
   } catch (err) {
+    if (item) {
+      item.todayStatus = prevStatus;
+      item.todayRecord = prevRecord;
+      patchAttendanceRowUI(empCode, prevStatus, prevRecord);
+      updateAttendanceKpisFromRegister();
+    }
     showToast(err.message);
   }
 };
@@ -1614,19 +1676,47 @@ document.getElementById('createBackupBtn').addEventListener('click', async () =>
 });
 
 /* ==================== REAL-TIME NOTIFICATIONS ==================== */
+let notifPollTimer = null;
+
+function startNotificationPolling() {
+  if (notifPollTimer) return;
+  notifPollTimer = setInterval(() => {
+    if (state.user && !document.hidden) {
+      refreshNotifications();
+    }
+  }, 25000);
+}
+
 function connectNotificationStream() {
   if (state.eventSource) state.eventSource.close();
+  // Use lightweight polling on serverless deployments (vercel.app) to avoid SSE reconnect overhead
+  if (location.hostname.endsWith('.vercel.app')) {
+    startNotificationPolling();
+    return;
+  }
   try {
+    let errors = 0;
     const es = new EventSource('/api/notifications/stream');
     es.addEventListener('notification', (ev) => {
+      errors = 0;
       const n = JSON.parse(ev.data);
       state.notifications.unshift(n);
       renderNotificationsUI();
       showToast(`${n.title}: ${n.message}`, 4500);
       if (state.activeTab === 'dashboardTab') renderRecentDashboardFeed();
     });
+    es.onerror = () => {
+      errors += 1;
+      if (errors >= 2) {
+        es.close();
+        state.eventSource = null;
+        startNotificationPolling();
+      }
+    };
     state.eventSource = es;
-  } catch {}
+  } catch {
+    startNotificationPolling();
+  }
 }
 
 async function refreshNotifications() {

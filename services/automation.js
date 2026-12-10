@@ -14,9 +14,20 @@ function getWeekdayShortInTz(date, timeZone) {
  *  1. Auto-Mark Absent after cutoff time on configured working days.
  *  2. Auto-Check-Out at configured end-of-day time for open shifts.
  */
-async function runAttendanceAutomation(actor = 'auto-scheduler') {
+let lastPassiveRunMs = 0;
+
+async function runAttendanceAutomation(actor = 'auto-scheduler', { passive = false } = {}) {
+  const nowMs = Date.now();
+  if (passive && nowMs - lastPassiveRunMs < 60000) {
+    return { skipped: true, reason: 'throttled' };
+  }
   const settings = await get('SELECT * FROM office_settings WHERE id = 1');
   if (!settings) return { skipped: true, reason: 'No settings' };
+  if (passive) lastPassiveRunMs = nowMs;
+
+  if (!Number(settings.auto_mark_absent_enabled) && !Number(settings.auto_checkout_enabled)) {
+    return { skipped: true, reason: 'Automation disabled' };
+  }
 
   const tz = settings.timezone || 'Asia/Kolkata';
   const now = new Date();
