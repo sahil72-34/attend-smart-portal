@@ -1159,9 +1159,14 @@ async function loadMembersAndUsersTab() {
       <td>${esc(m.designation || 'Staff')}</td>
       <td>${esc(m.phone || m.email || '-')}</td>
       <td>
-        <button class="btn-danger-sm" onclick="deleteMember('${esc(m.emp_code)}')">
-          <i class="fa-solid fa-trash"></i> Remove
-        </button>
+        <div class="status-group">
+          <button class="btn-outline-sm" onclick="openEditMemberModal('${esc(m.emp_code)}')">
+            <i class="fa-solid fa-pen"></i> Edit
+          </button>
+          <button class="btn-danger-sm" onclick="deleteMember('${esc(m.emp_code)}')">
+            <i class="fa-solid fa-trash"></i> Remove
+          </button>
+        </div>
       </td>
     </tr>
   `).join('');
@@ -1175,13 +1180,91 @@ async function loadMembersAndUsersTab() {
       <td>${u.last_login ? esc(u.last_login.slice(0, 16).replace('T', ' ')) : 'Never'}</td>
       <td><span class="badge ${Number(u.is_active) ? 'badge-green' : 'badge-red'}">${Number(u.is_active) ? 'Active' : 'Disabled'}</span></td>
       <td>
-        <button class="btn-outline-sm" onclick="toggleUserActive(${u.id}, ${Number(u.is_active) ? 'false' : 'true'})">
-          ${Number(u.is_active) ? 'Disable' : 'Enable'}
-        </button>
+        <div class="status-group">
+          <button class="btn-outline-sm" onclick="openResetUserPasswordModal(${u.id}, '${esc(u.username)}')">
+            <i class="fa-solid fa-key"></i> Password
+          </button>
+          <button class="btn-outline-sm" onclick="toggleUserActive(${u.id}, ${Number(u.is_active) ? 'false' : 'true'})">
+            ${Number(u.is_active) ? 'Disable' : 'Enable'}
+          </button>
+        </div>
       </td>
     </tr>
   `).join('');
 }
+
+window.openEditMemberModal = function (empCode) {
+  const m = state.employees.find((e) => e.emp_code === empCode);
+  if (!m) return;
+  openModal(`Edit Employee — ${m.name} (${m.emp_code})`, `
+    <div class="form-group">
+      <label>Full Name</label>
+      <input type="text" id="edEmpName" value="${esc(m.name)}" required />
+    </div>
+    <div class="form-group">
+      <label>Department</label>
+      <input type="text" id="edEmpDept" value="${esc(m.department)}" required />
+    </div>
+    <div class="form-group">
+      <label>Designation</label>
+      <input type="text" id="edEmpDesig" value="${esc(m.designation || 'Employee')}" />
+    </div>
+    <div class="form-group">
+      <label>WhatsApp / Phone Number</label>
+      <input type="text" id="edEmpPhone" value="${esc(m.phone || '')}" placeholder="e.g. 9876543210" />
+    </div>
+    <div class="form-group">
+      <label>Email</label>
+      <input type="email" id="edEmpEmail" value="${esc(m.email || '')}" />
+    </div>
+    <button type="button" class="btn-primary btn-full" onclick="submitEditMember('${esc(m.emp_code)}')">Save Employee Details</button>
+  `);
+};
+
+window.submitEditMember = async function (empCode) {
+  try {
+    await api(`/api/employees/${encodeURIComponent(empCode)}`, {
+      method: 'PUT',
+      body: {
+        name: document.getElementById('edEmpName').value.trim(),
+        department: document.getElementById('edEmpDept').value.trim(),
+        designation: document.getElementById('edEmpDesig').value.trim(),
+        phone: document.getElementById('edEmpPhone').value.trim(),
+        email: document.getElementById('edEmpEmail').value.trim()
+      }
+    });
+    closeModal();
+    showToast('Employee updated successfully!');
+    await loadMembersAndUsersTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+window.openResetUserPasswordModal = function (userId, username) {
+  openModal(`Change Password — ${username}`, `
+    <p class="muted-sm">Set a new login password for account <strong>${esc(username)}</strong> (min 6 characters).</p>
+    <div class="form-group">
+      <label>New Password</label>
+      <input type="password" id="resetTargetPw" placeholder="Enter new password" minlength="6" />
+    </div>
+    <button type="button" class="btn-primary btn-full" onclick="submitResetUserPassword(${userId})">Update Account Password</button>
+  `);
+};
+
+window.submitResetUserPassword = async function (userId) {
+  try {
+    const pw = document.getElementById('resetTargetPw').value;
+    await api(`/api/auth/users/${userId}`, {
+      method: 'PATCH',
+      body: { new_password: pw }
+    });
+    closeModal();
+    showToast('Account password updated successfully!');
+  } catch (err) {
+    showToast(err.message);
+  }
+};
 
 document.getElementById('addMemberForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1610,7 +1693,7 @@ document.getElementById('modalOverlay').addEventListener('click', (e) => {
   if (e.target.id === 'modalOverlay') closeModal();
 });
 
-document.getElementById('openAccountModalBtn').addEventListener('click', () => {
+const openChangePasswordModal = () => {
   openModal('Account Security — Change Password', `
     <p class="muted-sm">Signed in as <strong>${esc(state.user.full_name)}</strong> (${esc(state.user.username)})</p>
     <div class="form-group">
@@ -1623,6 +1706,26 @@ document.getElementById('openAccountModalBtn').addEventListener('click', () => {
     </div>
     <button type="button" class="btn-primary btn-full" onclick="submitPasswordChange()">Update Password</button>
   `);
+};
+
+document.getElementById('openAccountModalBtn').addEventListener('click', openChangePasswordModal);
+document.getElementById('sidebarChangePasswordBtn').addEventListener('click', openChangePasswordModal);
+
+document.getElementById('inlineChangePasswordForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/auth/change-password', {
+      method: 'POST',
+      body: {
+        currentPassword: document.getElementById('inlineCpCurrent').value,
+        newPassword: document.getElementById('inlineCpNew').value
+      }
+    });
+    e.target.reset();
+    showToast('Your password has been updated!');
+  } catch (err) {
+    showToast(err.message);
+  }
 });
 
 window.submitPasswordChange = async function () {

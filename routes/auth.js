@@ -250,7 +250,7 @@ router.post('/users', authenticate, requireRole('admin', 'super_admin', 'hr'), a
   }
 });
 
-router.patch('/users/:id', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.patch('/users/:id', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const targetId = parseInt(req.params.id, 10);
     const target = await get('SELECT * FROM users WHERE id = ?', [targetId]);
@@ -258,12 +258,18 @@ router.patch('/users/:id', authenticate, requireRole('admin', 'super_admin'), as
     if (target.role === 'super_admin' && req.user.role !== 'super_admin') {
       return res.status(403).json({ error: 'Only Super Admin can modify a Super Admin account.' });
     }
+    if (req.user.role === 'hr' && ['super_admin', 'admin'].includes(target.role) && target.id !== req.user.id) {
+      return res.status(403).json({ error: 'HR cannot modify Admin or Super Admin accounts.' });
+    }
 
     if (typeof req.body.is_active !== 'undefined') {
       if (target.id === req.user.id && !req.body.is_active) {
         return res.status(400).json({ error: 'You cannot deactivate your own active account.' });
       }
       await run('UPDATE users SET is_active = ? WHERE id = ?', [req.body.is_active ? 1 : 0, targetId]);
+    }
+    if (req.body.full_name) {
+      await run('UPDATE users SET full_name = ? WHERE id = ?', [String(req.body.full_name).trim(), targetId]);
     }
     if (req.body.new_password) {
       const pw = String(req.body.new_password);

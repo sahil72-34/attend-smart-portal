@@ -197,6 +197,9 @@
           <button id="exportExcelBtn" class="export-btn" type="button">
             <i class="fa-solid fa-file-excel"></i> Quick Excel Export
           </button>
+          <button id="sidebarChangePasswordBtn" class="btn-outline-sm btn-full" type="button">
+            <i class="fa-solid fa-key"></i> Change Password
+          </button>
           <button id="logoutBtn" class="btn-outline-sm btn-full" type="button">
             <i class="fa-solid fa-right-from-bracket"></i> Sign Out
           </button>
@@ -980,8 +983,18 @@
             </button>
           </form>
 
-          <!-- Backups & Audit Logs -->
+          <!-- Backups, Password & Audit Logs -->
           <div class="settings-side">
+            <form id="inlineChangePasswordForm" class="card-box form-pad" style="margin-bottom: 20px; display: grid; gap: 10px;">
+              <h3><i class="fa-solid fa-key"></i> Change My Password</h3>
+              <p class="sub-text" style="margin: 0;">Update your current Admin / HR / Portal login password</p>
+              <input type="password" id="inlineCpCurrent" placeholder="Current Password" required />
+              <input type="password" id="inlineCpNew" placeholder="New Password (min 6 chars)" minlength="6" required />
+              <button type="submit" class="btn-primary">
+                <i class="fa-solid fa-shield-check"></i> Update My Password
+              </button>
+            </form>
+
             <div class="card-box form-pad" style="margin-bottom: 20px;">
               <div class="card-head-row">
                 <h3><i class="fa-solid fa-cloud-arrow-down"></i> Database Backups</h3>

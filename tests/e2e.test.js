@@ -388,4 +388,23 @@ test('6. Exact 20 company employees (including Sahil & Rina, old demo removed), 
   });
   assert.equal(autoRes.status, 200);
   assert.equal(autoRes.data.ok, true);
+
+  // Edit employee phone & change Admin password + reset user password
+  const editEmp = await reqJson('/api/employees/106', {
+    method: 'PUT',
+    cookie: hr.cookie,
+    body: { phone: '9876543210' }
+  });
+  assert.equal(editEmp.status, 200);
+  assert.equal(editEmp.data.employee.phone, '9876543210');
+
+  const admin = await loginAs('admin', 'Admin@123');
+  const cp = await reqJson('/api/auth/change-password', {
+    method: 'POST',
+    cookie: admin.cookie,
+    body: { currentPassword: 'Admin@123', newPassword: 'NewAdminPassword@123' }
+  });
+  assert.equal(cp.status, 200);
+  const adminNewLogin = await loginAs('admin', 'NewAdminPassword@123');
+  assert.equal(adminNewLogin.user.username, 'admin');
 });
