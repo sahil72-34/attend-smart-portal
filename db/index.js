@@ -42,8 +42,9 @@ function initConnection() {
       pgPool = new Pool({
         connectionString: POSTGRES_CONN_STR,
         ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
-        max: 15,
-        idleTimeoutMillis: 30000
+        max: process.env.VERCEL ? 5 : 15,
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 10000
       });
     }
     return { driver: 'postgres', pool: pgPool };
