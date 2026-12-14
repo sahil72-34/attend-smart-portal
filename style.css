@@ -446,6 +446,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important
 }
 .net-pill.ok { border-color: rgba(16, 185, 129, 0.45); color: #10b981; background: rgba(16, 185, 129, 0.1); }
 .net-pill.warn { border-color: rgba(245, 158, 11, 0.45); color: #f59e0b; background: rgba(245, 158, 11, 0.1); }
+.net-pill.clickable { cursor: pointer; }
+.net-pill.clickable:hover { border-color: rgba(245, 158, 11, 0.85); background: rgba(245, 158, 11, 0.18); }
 
 .date-picker-box {
   background: var(--card-bg);

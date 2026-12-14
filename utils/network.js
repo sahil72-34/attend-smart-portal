@@ -24,7 +24,7 @@ function normalizeIp(rawIp) {
  * Relies on Express `trust proxy` or x-forwarded-for when deployed behind a reverse proxy.
  */
 function getClientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
+  const xff = req.headers['x-forwarded-for'] || req.headers['x-vercel-forwarded-for'];
   const xri = req.headers['x-real-ip'];
   const raw = xff || xri || req.ip || (req.socket && req.socket.remoteAddress) || '';
   return normalizeIp(String(raw));
@@ -42,6 +42,68 @@ function ipv4ToInt(ip) {
   return num >>> 0;
 }
 
+function ipv6ToBigInt(ip) {
+  let addr = normalizeIp(ip).split('%')[0].toLowerCase();
+  if (!addr || !net.isIPv6(addr)) return null;
+
+  // Handle IPv4-embedded IPv6 suffix (e.g. ::ffff:192.0.2.128)
+  const lastColon = addr.lastIndexOf(':');
+  if (lastColon !== -1 && addr.slice(lastColon + 1).includes('.')) {
+    const v4Int = ipv4ToInt(addr.slice(lastColon + 1));
+    if (v4Int === null) return null;
+    const hi = ((v4Int >>> 16) & 0xffff).toString(16);
+    const lo = (v4Int & 0xffff).toString(16);
+    addr = `${addr.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const halves = addr.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0) return null;
+
+  const groups = halves.length === 2
+    ? [...left, ...Array(missing).fill('0'), ...right]
+    : left;
+  if (groups.length !== 8) return null;
+
+  let val = 0n;
+  for (const g of groups) {
+    const n = parseInt(g, 16);
+    if (Number.isNaN(n) || n < 0 || n > 0xffff) return null;
+    val = (val << 16n) + BigInt(n);
+  }
+  return val;
+}
+
+function suggestAuthorizedRule(rawIp, mode = 'exact') {
+  const ip = normalizeIp(rawIp);
+  if (!ip) return '';
+  if (net.isIPv4(ip)) {
+    if (ip === '127.0.0.1') return '127.0.0.1/32';
+    if (mode === 'subnet') {
+      const octets = ip.split('.');
+      return `${octets[0]}.${octets[1]}.${octets[2]}.0/24`;
+    }
+    return `${ip}/32`;
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === '::1') return '::1/128';
+    // For IPv6 office Wi-Fi routers, phones & laptops rotate host suffixes within the same /64 prefix
+    const val = ipv6ToBigInt(ip);
+    if (val === null) return ip;
+    const prefixMask = ((1n << 64n) - 1n) << 64n;
+    const netVal = val & prefixMask;
+    const hextets = [];
+    for (let shift = 112n; shift >= 64n; shift -= 16n) {
+      hextets.push(((netVal >> shift) & 0xffffn).toString(16));
+    }
+    return `${hextets.join(':')}::/64`;
+  }
+  return ip;
+}
+
 function ipMatchesRule(clientIp, rule) {
   const ip = normalizeIp(clientIp);
   const pattern = (rule || '').trim();
@@ -55,7 +117,7 @@ function ipMatchesRule(clientIp, rule) {
     return true;
   }
 
-  // CIDR match for IPv4 (e.g., 192.168.1.0/24 or 10.0.0.0/8)
+  // CIDR match for IPv4 (/0..32) and IPv6 (/0..128)
   if (pattern.includes('/')) {
     const [base, prefixStr] = pattern.split('/');
     const prefix = parseInt(prefixStr, 10);
@@ -65,8 +127,14 @@ function ipMatchesRule(clientIp, rule) {
       const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
       return (ipInt & mask) === (baseInt & mask);
     }
-    if (net.isIPv6(ip) && net.isIPv6(base) && prefix === 128) {
-      return ip.toLowerCase() === base.toLowerCase();
+    if (net.isIPv6(ip) && net.isIPv6(base) && !Number.isNaN(prefix) && prefix >= 0 && prefix <= 128) {
+      const ipVal = ipv6ToBigInt(ip);
+      const baseVal = ipv6ToBigInt(base);
+      if (ipVal !== null && baseVal !== null) {
+        if (prefix === 0) return true;
+        const shift = BigInt(128 - prefix);
+        return (ipVal >> shift) === (baseVal >> shift);
+      }
     }
   }
 
@@ -118,6 +186,7 @@ function verifyOfficeNetwork(req, settings) {
 module.exports = {
   normalizeIp,
   getClientIp,
+  suggestAuthorizedRule,
   ipMatchesRule,
   verifyOfficeNetwork
 };

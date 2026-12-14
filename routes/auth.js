@@ -15,32 +15,42 @@ const { makeEmployeeSlug } = require('../db/seed');
 
 const router = express.Router();
 
-// Simple in-memory login rate limiter (per IP)
+// In-memory failed login rate limiter (keyed by IP + identifier so shared office Wi-Fi never locks out coworkers)
 const loginAttempts = new Map();
-function checkRateLimit(ip) {
+function isRateLimited(ip, identifier = '') {
   const now = Date.now();
-  const entry = loginAttempts.get(ip) || { count: 0, resetAt: now + 15 * 60 * 1000 };
+  const key = `${ip}:${String(identifier).toLowerCase()}`;
+  const entry = loginAttempts.get(key);
+  if (!entry || now > entry.resetAt) return false;
+  return entry.count >= 15;
+}
+function recordFailedAttempt(ip, identifier = '') {
+  const now = Date.now();
+  const key = `${ip}:${String(identifier).toLowerCase()}`;
+  const entry = loginAttempts.get(key) || { count: 0, resetAt: now + 15 * 60 * 1000 };
   if (now > entry.resetAt) {
     entry.count = 0;
     entry.resetAt = now + 15 * 60 * 1000;
   }
   entry.count += 1;
-  loginAttempts.set(ip, entry);
-  return entry.count <= 30;
+  loginAttempts.set(key, entry);
+}
+function clearFailedAttempts(ip, identifier = '') {
+  loginAttempts.delete(`${ip}:${String(identifier).toLowerCase()}`);
 }
 
 router.post('/login', async (req, res) => {
   try {
     const ip = getClientIp(req);
-    if (!checkRateLimit(ip)) {
-      return res.status(429).json({ error: 'Too many login attempts. Please try again in 15 minutes.' });
-    }
-
     const identifier = String(req.body.username || req.body.email || '').trim();
     const password = String(req.body.password || '');
 
     if (!identifier || !password) {
       return res.status(400).json({ error: 'Employee ID / Username / Email and password are required.' });
+    }
+
+    if (isRateLimited(ip, identifier)) {
+      return res.status(429).json({ error: 'Too many failed login attempts. Please try again in 15 minutes.' });
     }
 
     const normalizedIdentifier = makeEmployeeSlug(identifier, identifier);
@@ -57,6 +67,7 @@ router.post('/login', async (req, res) => {
     );
 
     if (!user || !Number(user.is_active)) {
+      recordFailedAttempt(ip, identifier);
       return res.status(401).json({ error: 'Invalid credentials or inactive account.' });
     }
 
@@ -71,6 +82,7 @@ router.post('/login', async (req, res) => {
       }
     }
     if (!valid) {
+      recordFailedAttempt(ip, identifier);
       await logAudit({
         req,
         user: { id: user.id, username: user.username, role: user.role },
@@ -81,6 +93,7 @@ router.post('/login', async (req, res) => {
       });
       return res.status(401).json({ error: 'Invalid credentials.' });
     }
+    clearFailedAttempts(ip, identifier);
 
     const nowIso = new Date().toISOString();
     await run('UPDATE users SET last_login = ? WHERE id = ?', [nowIso, user.id]);

@@ -4,9 +4,9 @@ const path = require('node:path');
 const express = require('express');
 const { get, all, run, insert } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
-const { addSseClient, getNotificationsForUser } = require('../services/notifier');
+const { addSseClient, getNotificationsForUser, broadcastSyncEvent } = require('../services/notifier');
 const { logAudit } = require('../services/audit');
-const { getClientIp } = require('../utils/network');
+const { getClientIp, suggestAuthorizedRule, verifyOfficeNetwork } = require('../utils/network');
 const { validateTimeZone } = require('../utils/time');
 
 const router = express.Router();
@@ -150,6 +150,57 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin', 'hr'),
   } catch (err) {
     console.error('[Update Settings Error]', err);
     res.status(500).json({ error: 'Failed to update settings.' });
+  }
+});
+
+router.post('/settings/authorize-current-ip', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+  try {
+    const current = await get('SELECT * FROM office_settings WHERE id = 1');
+    const clientIp = getClientIp(req);
+    const mode = String(req.body.mode || 'exact').trim().toLowerCase() === 'subnet' ? 'subnet' : 'exact';
+    const customRule = String(req.body.rule || '').trim();
+    const rule = customRule || suggestAuthorizedRule(clientIp, mode);
+
+    if (!rule) {
+      return res.status(400).json({ error: 'Could not detect a valid IP address for this connection.' });
+    }
+
+    let ipsList = [];
+    try {
+      ipsList = JSON.parse(current.authorized_ips || '[]');
+      if (!Array.isArray(ipsList)) ipsList = [];
+    } catch {
+      ipsList = [];
+    }
+
+    const addedRules = [];
+    if (!ipsList.includes(rule)) {
+      ipsList.push(rule);
+      addedRules.push(rule);
+    }
+
+    const nowIso = new Date().toISOString();
+    await run(
+      'UPDATE office_settings SET authorized_ips = ?, updated_at = ? WHERE id = 1',
+      [JSON.stringify(ipsList), nowIso]
+    );
+
+    const updated = await get('SELECT * FROM office_settings WHERE id = 1');
+    const network = verifyOfficeNetwork(req, updated);
+
+    await logAudit({
+      req,
+      action: 'OFFICE_WIFI_IP_AUTHORIZED',
+      entityType: 'office_settings',
+      entityId: 1,
+      details: `Authorized office Wi-Fi rule "${rule}" (detected IP: ${clientIp})`
+    });
+
+    broadcastSyncEvent('settings', { action: 'authorize_ip', rule });
+    res.json({ ok: true, rule, addedRules, authorized_ips_list: ipsList, network });
+  } catch (err) {
+    console.error('[Authorize Current IP Error]', err);
+    res.status(500).json({ error: 'Failed to authorize current office Wi-Fi IP.' });
   }
 });
 

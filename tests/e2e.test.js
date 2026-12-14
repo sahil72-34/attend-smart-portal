@@ -722,3 +722,42 @@ test('11. Offline check-in outside company network with GPS flags off-company lo
   assert.equal(offLocCheckIn.data.record.location_is_different, 1);
   assert.equal(offLocCheckIn.data.record.location_lat, 23.0801);
 });
+
+test('12. IPv6 /64 Wi-Fi CIDR matching and 1-click authorize-current-ip endpoint', async () => {
+  const { ipMatchesRule, suggestAuthorizedRule } = require('../utils/network');
+  assert.equal(ipMatchesRule('2401:4900:1c2a:88b1:1111::1', '2401:4900:1c2a:88b1::/64'), true);
+  assert.equal(ipMatchesRule('2401:4900:1c2a:88b2:1111::1', '2401:4900:1c2a:88b1::/64'), false);
+  assert.equal(suggestAuthorizedRule('198.51.100.42', 'subnet'), '198.51.100.0/24');
+
+  const admin = await loginAs('admin', 'NewAdminPassword@123');
+  // Admin on company Wi-Fi with IPv6 authorizes current Wi-Fi IP (/64 prefix)
+  const authV6 = await reqJson('/api/settings/authorize-current-ip', {
+    method: 'POST',
+    cookie: admin.cookie,
+    headers: { 'x-forwarded-for': '2401:4900:1c2a:88b1:abcd::9' },
+    body: { mode: 'exact' }
+  });
+  assert.equal(authV6.status, 200);
+  assert.equal(authV6.data.rule, '2401:4900:1c2a:88b1::/64');
+  assert.equal(authV6.data.network.isAuthorizedNetwork, true);
+
+  // Another phone on the same company IPv6 Wi-Fi (/64) is verified too
+  const dishant = await loginAs('dishant', 'dishant@1234');
+  const netStatusV6 = await reqJson('/api/attendance/network-status', {
+    cookie: dishant.cookie,
+    headers: { 'x-forwarded-for': '2401:4900:1c2a:88b1:9999:ff::2' }
+  });
+  assert.equal(netStatusV6.status, 200);
+  assert.equal(netStatusV6.data.network.isAuthorizedNetwork, true);
+
+  // Admin authorizes IPv4 subnet (/24) for rotating broadband IP
+  const authV4Subnet = await reqJson('/api/settings/authorize-current-ip', {
+    method: 'POST',
+    cookie: admin.cookie,
+    headers: { 'x-forwarded-for': '198.51.100.42' },
+    body: { mode: 'subnet' }
+  });
+  assert.equal(authV4Subnet.status, 200);
+  assert.equal(authV4Subnet.data.rule, '198.51.100.0/24');
+  assert.equal(authV4Subnet.data.network.isAuthorizedNetwork, true);
+});

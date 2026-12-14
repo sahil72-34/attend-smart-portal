@@ -279,14 +279,77 @@ function updateNetworkPill() {
   const pill = document.getElementById('networkBadge');
   const txt = document.getElementById('networkBadgeText');
   if (!state.network) return;
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
   if (state.network.isAuthorizedNetwork) {
     pill.className = 'net-pill ok';
+    pill.title = 'Server-verified Company Wi-Fi connection';
     txt.textContent = `Office Wi-Fi Verified (${state.network.clientIp})`;
   } else {
-    pill.className = 'net-pill warn';
-    txt.textContent = `External IP (${state.network.clientIp})`;
+    pill.className = isManager ? 'net-pill warn clickable' : 'net-pill warn';
+    pill.title = isManager
+      ? 'Connected to Company Wi-Fi? Click to authorize this Wi-Fi IP'
+      : 'Outside authorized Company Wi-Fi IP list';
+    txt.textContent = isManager
+      ? `External IP (${state.network.clientIp}) • Tap to Authorize`
+      : `External IP (${state.network.clientIp})`;
   }
 }
+
+async function authorizeCurrentOfficeWifi(mode = 'exact') {
+  const res = await api('/api/settings/authorize-current-ip', {
+    method: 'POST',
+    body: { mode }
+  });
+  state.network = res.network;
+  updateNetworkPill();
+  const area = document.getElementById('setAuthorizedIps');
+  if (area && Array.isArray(res.authorized_ips_list)) {
+    area.value = res.authorized_ips_list.join('\n');
+  }
+  showToast(`Company Wi-Fi authorized (${res.rule})! Now all devices on this Wi-Fi show Verified.`, 4000);
+  if (state.activeTab === 'markTab' || state.activeTab === 'dashboardTab') {
+    loadActiveTabData();
+  }
+  return res;
+}
+
+window.openAuthorizeWifiModal = function () {
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  if (!isManager || !state.network) return;
+  openModal('Authorize Company Wi-Fi Network', `
+    <p class="sub-text" style="margin:0;">
+      Your current internet IP is <strong>${esc(state.network.clientIp)}</strong>.<br>
+      If you are connected to your <strong>Company Wi-Fi</strong> right now, tap one button below so every phone &amp; laptop on this Wi-Fi shows <strong>Office Wi-Fi Verified</strong>:
+    </p>
+    <div style="display:grid; gap:10px;">
+      <button type="button" class="btn-success-sm" style="padding:12px;" onclick="handleQuickAuthorizeWifi('exact')">
+        <i class="fa-solid fa-wifi"></i> Authorize This Exact Wi-Fi IP (${esc(state.network.clientIp)})
+      </button>
+      <button type="button" class="btn-primary" style="padding:12px;" onclick="handleQuickAuthorizeWifi('subnet')">
+        <i class="fa-solid fa-network-wired"></i> Authorize Entire Office Router Subnet (/24 or /64)
+      </button>
+      <button type="button" class="btn-outline-sm" onclick="closeModal(); switchTab('settingsTab');">
+        <i class="fa-solid fa-sliders"></i> Open Network Settings
+      </button>
+    </div>
+  `);
+};
+
+window.handleQuickAuthorizeWifi = async function (mode) {
+  try {
+    await authorizeCurrentOfficeWifi(mode);
+    closeModal();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+document.getElementById('networkBadge').addEventListener('click', () => {
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  if (isManager && state.network && !state.network.isAuthorizedNetwork) {
+    window.openAuthorizeWifiModal();
+  }
+});
 
 function switchTab(tabId) {
   state.activeTab = tabId;
@@ -685,8 +748,11 @@ async function loadAttendanceTab() {
   const netExplain = document.getElementById('attNetworkExplain');
   const onWifi = Boolean(netRes.network.isAuthorizedNetwork);
   const strictWifiOnly = Boolean(netRes.network.strictWifiOnly);
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
   if (onWifi) {
     netExplain.textContent = `Company Wi-Fi Verified (${netRes.network.clientIp}) — Ready to mark Present on ${netRes.network.networkName}.`;
+  } else if (isManager) {
+    netExplain.textContent = `Outside Saved Office IP (${netRes.network.clientIp}) — On Company Wi-Fi right now? Tap the top yellow IP badge or Settings to authorize this Wi-Fi IP.`;
   } else if (strictWifiOnly) {
     netExplain.textContent = `Not on Company Wi-Fi (${netRes.network.clientIp}) — Connect to ${netRes.network.networkName} to mark Present. Your current GPS location is shared automatically.`;
   } else {
@@ -2356,15 +2422,19 @@ async function loadSettingsTab() {
   `).join('');
 }
 
-document.getElementById('addMyIpBtn').addEventListener('click', () => {
-  const ip = document.getElementById('detectedIpLabel').textContent.trim();
-  if (!ip || ip === '...') return;
-  const area = document.getElementById('setAuthorizedIps');
-  const lines = area.value.split('\n').map((s) => s.trim()).filter(Boolean);
-  if (!lines.includes(ip)) {
-    lines.push(ip);
-    area.value = lines.join('\n');
-    showToast(`Added ${ip} to list (click Save Configuration)`);
+document.getElementById('addMyIpBtn').addEventListener('click', async () => {
+  try {
+    await authorizeCurrentOfficeWifi('exact');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('addMySubnetBtn')?.addEventListener('click', async () => {
+  try {
+    await authorizeCurrentOfficeWifi('subnet');
+  } catch (err) {
+    showToast(err.message);
   }
 });
 
