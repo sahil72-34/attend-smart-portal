@@ -1,14 +1,14 @@
-const CACHE_NAME = 'attendx-pro-v16';
+const CACHE_NAME = 'attendx-pro-v17';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/style.css?v=16',
-  '/script.js?v=16',
-  '/manifest.json',
-  '/icons/icon.svg',
-  '/icons/icon-180.png',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png'
+  '/style.css?v=17',
+  '/script.js?v=17',
+  '/manifest.json?v=17',
+  '/icons/company-logo.jpg?v=17',
+  '/icons/icon-180.png?v=17',
+  '/icons/icon-192.png?v=17',
+  '/icons/icon-512.png?v=17'
 ];
 
 self.addEventListener('install', (event) => {

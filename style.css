@@ -336,6 +336,28 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important
   font-size: 18px;
   flex-shrink: 0;
 }
+.brand-logo-img {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: cover;
+  border: 1.5px solid rgba(245, 158, 11, 0.55);
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.25);
+  background: #140800;
+  flex-shrink: 0;
+}
+.login-logo-showcase {
+  width: 78px;
+  height: 78px;
+  border-radius: 16px;
+  object-fit: cover;
+  display: block;
+  margin: 0 auto 14px;
+  border: 1.5px solid rgba(245, 158, 11, 0.6);
+  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.25);
+  background: #140800;
+}
+.login-card-header { text-align: center; }
 .brand h2 { font-size: 18px; font-weight: 800; }
 .brand span { font-size: 11.5px; color: #38bdf8; }
 
