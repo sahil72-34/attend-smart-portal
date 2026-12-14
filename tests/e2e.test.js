@@ -637,3 +637,39 @@ test('9. Employee logs in with Employee ID, changes own password, marks only own
   assert.equal(mySummary.data.register, undefined);
   assert.equal(mySummary.data.todayRecord.employee_code, '126');
 });
+
+test('10. HR/Admin registers vehicle and issues direct vehicle safety penalty with WhatsApp link', async () => {
+  const hr = await loginAs('hr', 'Hr@123');
+  const regVeh = await reqJson('/api/safety/vehicles', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: {
+      employee_code: '126',
+      vehicle_type: 'bike',
+      vehicle_number: 'GJ01SM1260',
+      model_name: 'Honda Shine',
+      color: 'Black'
+    }
+  });
+  assert.equal(regVeh.status, 201);
+  assert.equal(regVeh.data.vehicle.vehicle_number, 'GJ01SM1260');
+
+  const directPen = await reqJson('/api/safety/verify', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: {
+      employee_code: '126',
+      vehicle_number: 'GJ01SM1260',
+      vehicle_type: 'bike',
+      check_type: 'helmet',
+      compliant: false,
+      force_penalty: true,
+      penalty_amount: 450,
+      remarks: 'No helmet direct penalty'
+    }
+  });
+  assert.equal(directPen.status, 201);
+  assert.equal(directPen.data.penalty.tier_action, 'whatsapp_pay_3rd');
+  assert.equal(directPen.data.penalty.amount, 450);
+  assert.ok(directPen.data.whatsapp_link.startsWith('https://wa.me/'));
+});

@@ -117,8 +117,12 @@ input:focus, select:focus, textarea:focus {
   border: none;
   transition: transform 0.15s ease, opacity 0.2s ease, background 0.2s ease;
 }
-.btn-primary:hover, .btn-success-sm:hover, .btn-amber-sm:hover, .btn-success-lg:hover, .btn-amber-lg:hover {
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .btn-primary:hover, .btn-success-sm:hover, .btn-amber-sm:hover, .btn-success-lg:hover, .btn-amber-lg:hover {
+    transform: translateY(-1px);
+  }
+  .stat-card:hover { transform: translateY(-2px); }
+  .live-loc-item:hover { transform: translateY(-1px); }
 }
 .btn-primary { background: linear-gradient(135deg, #2563eb, #4f46e5); color: #fff; }
 .btn-success-sm { background: var(--green); color: #fff; }
@@ -454,7 +458,6 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important
   box-shadow: var(--shadow);
   transition: transform 0.2s ease;
 }
-.stat-card:hover { transform: translateY(-2px); }
 .stat-icon {
   width: 46px; height: 46px; border-radius: 13px;
   display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;
@@ -811,7 +814,35 @@ tr:hover td { background: rgba(59, 130, 246, 0.03); }
   gap: 10px;
   transition: transform 0.15s ease, border-color 0.2s ease;
 }
-.live-loc-item:hover { transform: translateY(-1px); }
+
+.app-footer {
+  margin-top: 26px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.app-footer-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.app-footer-left strong { color: var(--text-main); }
+.app-footer-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.footer-link-btn {
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+.footer-link-btn:hover { border-color: var(--primary); color: var(--text-main); }
 .live-loc-item.changed,
 tr.row-loc-alert,
 tr.row-loc-alert td {

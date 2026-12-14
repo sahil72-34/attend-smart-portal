@@ -537,15 +537,21 @@
               <h4>Record Verification</h4>
               <div class="form-row-2">
                 <div class="form-group">
-                  <label>Employee ID *</label>
-                  <input type="text" id="svEmpCode" placeholder="e.g. 101" required />
+                  <label>Select Employee Name</label>
+                  <select id="svEmpSelect">
+                    <option value="">-- Select Employee --</option>
+                  </select>
                 </div>
                 <div class="form-group">
-                  <label>Vehicle Number</label>
-                  <input type="text" id="svVehicleNumber" placeholder="e.g. MH12AB1011" />
+                  <label>Employee ID *</label>
+                  <input type="text" id="svEmpCode" placeholder="e.g. 106" required />
                 </div>
               </div>
               <div class="form-row-2">
+                <div class="form-group">
+                  <label>Vehicle Number</label>
+                  <input type="text" id="svVehicleNumber" placeholder="e.g. GJ01AB1066" />
+                </div>
                 <div class="form-group">
                   <label>Vehicle Type</label>
                   <select id="svVehicleType">
@@ -554,14 +560,14 @@
                     <option value="other">Other Vehicle</option>
                   </select>
                 </div>
-                <div class="form-group">
-                  <label>Safety Check Type</label>
-                  <select id="svCheckType">
-                    <option value="helmet">Bike Helmet Check</option>
-                    <option value="seatbelt">Car Seat Belt Check</option>
-                    <option value="general">General Vehicle Safety</option>
-                  </select>
-                </div>
+              </div>
+              <div class="form-group">
+                <label>Safety Check Type</label>
+                <select id="svCheckType">
+                  <option value="helmet">Bike Helmet Check</option>
+                  <option value="seatbelt">Car Seat Belt Check</option>
+                  <option value="general">General Vehicle Safety</option>
+                </select>
               </div>
 
               <div class="form-group">
@@ -575,6 +581,22 @@
                     <input type="radio" name="svCompliant" value="0" />
                     <span><i class="fa-solid fa-triangle-exclamation"></i> <span id="svFailLabel">Helmet Not Worn</span></span>
                   </label>
+                </div>
+              </div>
+
+              <div id="svPenaltyOptionWrap" class="quick-wa-box hidden" style="margin-top:0;">
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Penalty Policy</label>
+                    <select id="svPenaltyMode">
+                      <option value="auto">Auto 3-Strike (2 Warnings &rarr; 3rd Penalty)</option>
+                      <option value="force">Direct Penalty Notice Now (+WhatsApp)</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Penalty Amount (&#8377;)</label>
+                    <input type="number" id="svPenaltyAmount" placeholder="Default (e.g. 500)" min="0" />
+                  </div>
                 </div>
               </div>
 
@@ -605,15 +627,22 @@
         <div class="card-box form-pad" style="margin-bottom: 20px;">
           <div class="card-head-row">
             <h3><i class="fa-solid fa-motorcycle"></i> Registered Company &amp; Employee Vehicles</h3>
+            <div class="search-box" style="width: 240px;">
+              <i class="fa-solid fa-magnifying-glass"></i>
+              <input type="text" id="vehSearchInput" placeholder="Search vehicle or employee..." />
+            </div>
           </div>
           <form id="registerVehicleForm" class="member-form" style="margin: 14px 0 18px;">
-            <input type="text" id="vehEmpCode" placeholder="Employee ID (e.g. 101)" required />
+            <select id="vehEmpSelect">
+              <option value="">-- Select Employee Name --</option>
+            </select>
+            <input type="text" id="vehEmpCode" placeholder="Employee ID (e.g. 106)" required />
             <select id="vehType" required>
               <option value="bike">Bike / Scooter</option>
               <option value="car">Car</option>
               <option value="other">Other Vehicle</option>
             </select>
-            <input type="text" id="vehNumber" placeholder="Vehicle No (e.g. MH12XY9988)" required />
+            <input type="text" id="vehNumber" placeholder="Vehicle No (e.g. GJ01AB1066)" required />
             <input type="text" id="vehModel" placeholder="Model (e.g. Honda Activa)" />
             <input type="text" id="vehColor" placeholder="Color" />
             <button type="submit" class="btn-primary"><i class="fa-solid fa-plus"></i> Register Vehicle</button>
@@ -1118,6 +1147,20 @@
           </div>
         </div>
       </section>
+
+      <footer class="app-footer no-print">
+        <div class="app-footer-left">
+          <strong id="footerCompanyName">AttendX Pro</strong>
+          <span>&bull; Smart Attendance, Wi-Fi/GPS &amp; Vehicle Safety Portal</span>
+        </div>
+        <div class="app-footer-links">
+          <button type="button" class="footer-link-btn" data-footer-tab="dashboardTab">Overview</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="markTab">Attendance</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="safetyTab">Vehicles</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="penaltiesTab">Penalties</button>
+          <button type="button" class="footer-link-btn" id="footerInstallAppBtn"><i class="fa-solid fa-download"></i> App</button>
+        </div>
+      </footer>
 
     </main>
 

@@ -240,15 +240,20 @@ async function bootstrapSession() {
 
 function configureRoleUI() {
   const u = state.user;
-  document.getElementById('brandCompanyName').textContent = state.officeSettings?.company_name || 'AttendX';
+  const companyName = state.officeSettings?.company_name || 'AttendX';
+  document.getElementById('brandCompanyName').textContent = companyName;
+  const footerCo = document.getElementById('footerCompanyName');
+  if (footerCo) footerCo.textContent = companyName;
   document.getElementById('brandRoleSubtitle').textContent = u.role_label || u.role;
   document.getElementById('sidebarUserName').textContent = u.full_name;
   document.getElementById('sidebarUserRole').textContent = u.role_label || u.role;
   document.getElementById('sidebarAvatar').textContent = (u.full_name || 'U')[0].toUpperCase();
 
-  // Filter nav items by role (desktop sidebar + mobile bottom bar)
-  document.querySelectorAll('#sidebarNav .nav-btn, #mobileBottomNav .mbn-btn').forEach((btn) => {
-    const roles = (btn.dataset.roles || '').split(',');
+  // Filter nav items by role (desktop sidebar + mobile bottom bar + footer links)
+  document.querySelectorAll('#sidebarNav .nav-btn, #mobileBottomNav .mbn-btn, .footer-link-btn[data-footer-tab]').forEach((btn) => {
+    const roles = btn.dataset.roles
+      ? btn.dataset.roles.split(',')
+      : (document.querySelector(`#sidebarNav .nav-btn[data-tab="${btn.dataset.footerTab}"]`)?.dataset.roles || '').split(',');
     btn.classList.toggle('hidden', !roles.includes(u.role));
   });
 
@@ -325,6 +330,11 @@ document.getElementById('mobileMoreBtn')?.addEventListener('click', () => {
   document.getElementById('sidebar').classList.add('open');
   document.getElementById('sidebarBackdrop').classList.add('open');
 });
+
+document.querySelectorAll('.footer-link-btn[data-footer-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.footerTab));
+});
+document.getElementById('footerInstallAppBtn')?.addEventListener('click', promptInstallPwa);
 
 document.getElementById('openSidebarBtn').addEventListener('click', () => {
   document.getElementById('sidebar').classList.add('open');
@@ -1307,14 +1317,46 @@ document.getElementById('legacyMigrateBtn').addEventListener('click', async () =
 });
 
 /* ==================== VEHICLE & SAFETY TAB ==================== */
+function populateEmployeeSelect(selectId, placeholderText) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const prev = sel.value;
+  const opts = state.employees.map((e) =>
+    `<option value="${esc(e.emp_code)}">${esc(e.name)} (${esc(e.emp_code)})${e.phone ? ` — ${esc(e.phone)}` : ''}</option>`
+  ).join('');
+  sel.innerHTML = `<option value="">${esc(placeholderText)}</option>${opts}`;
+  if (prev) sel.value = prev;
+}
+
 async function loadSafetyTab() {
   const typeFilter = document.getElementById('svFilterType').value;
   const statusFilter = document.getElementById('svFilterStatus').value;
-  const [dashRes, vehRes, histRes] = await Promise.all([
+  const isEmployee = state.user.role === 'employee';
+  const [dashRes, vehRes, histRes, empRes] = await Promise.all([
     api('/api/safety/dashboard'),
     api('/api/safety/vehicles'),
-    api(`/api/safety/verifications?check_type=${encodeURIComponent(typeFilter)}&compliant=${encodeURIComponent(statusFilter)}`)
+    api(`/api/safety/verifications?check_type=${encodeURIComponent(typeFilter)}&compliant=${encodeURIComponent(statusFilter)}`),
+    !isEmployee ? api('/api/employees') : Promise.resolve(null)
   ]);
+
+  if (empRes?.employees) {
+    state.employees = empRes.employees;
+    populateEmployeeSelect('vehEmpSelect', '-- Select Employee Name --');
+    populateEmployeeSelect('svEmpSelect', '-- Select Employee --');
+  }
+
+  const vehSel = document.getElementById('vehEmpSelect');
+  const vehCodeInp = document.getElementById('vehEmpCode');
+  if (isEmployee) {
+    vehSel?.classList.add('hidden');
+    if (vehCodeInp) {
+      vehCodeInp.value = state.user.employee_code || '';
+      vehCodeInp.readOnly = true;
+    }
+  } else {
+    vehSel?.classList.remove('hidden');
+    if (vehCodeInp) vehCodeInp.readOnly = false;
+  }
 
   const k = dashRes.kpis;
   document.getElementById('safeTotalVehicles').textContent = k.totalVehicles;
@@ -1327,15 +1369,27 @@ async function loadSafetyTab() {
 
   renderVehiclesTable();
   renderSafetyHistoryTable();
-  if (state.user.role !== 'employee') {
+  updateSvPenaltyOptionVisibility();
+  if (!isEmployee) {
     await runGuardLookup();
   }
 }
 
 function renderVehiclesTable() {
-  const canDelete = state.user.role === 'admin' || state.user.role === 'super_admin';
-  document.getElementById('vehiclesTableBody').innerHTML = state.vehicles.length
-    ? state.vehicles.map((v) => `
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
+  const q = (document.getElementById('vehSearchInput')?.value || '').trim().toLowerCase();
+  const list = q
+    ? state.vehicles.filter((v) =>
+      v.vehicle_number.toLowerCase().includes(q) ||
+      v.employee_code.toLowerCase().includes(q) ||
+      (v.employee_name || '').toLowerCase().includes(q) ||
+      (v.vehicle_type || '').toLowerCase().includes(q) ||
+      (v.model_name || '').toLowerCase().includes(q)
+    )
+    : state.vehicles;
+
+  document.getElementById('vehiclesTableBody').innerHTML = list.length
+    ? list.map((v) => `
       <tr>
         <td data-label="Vehicle No"><strong>${esc(v.vehicle_number)}</strong></td>
         <td data-label="Type"><span class="badge badge-blue">${esc(v.vehicle_type.toUpperCase())}</span></td>
@@ -1343,13 +1397,20 @@ function renderVehiclesTable() {
         <td data-label="Emp ID">${esc(v.employee_code)}</td>
         <td data-label="Name">${esc(v.employee_name || '-')}</td>
         <td data-label="Department">${esc(v.department || '-')}</td>
-        <td data-label="Action">${canDelete ? `<button class="btn-danger-sm" onclick="deleteVehicle(${v.id})"><i class="fa-solid fa-trash"></i></button>` : '-'}</td>
+        <td data-label="Action">
+          <div class="status-group">
+            ${isManager ? `<button type="button" class="btn-amber-sm" onclick="openVehiclePenaltyModal('${esc(v.employee_code)}', '${esc(v.vehicle_number)}', '${esc(v.vehicle_type)}')"><i class="fa-solid fa-gavel"></i> Penalty</button>` : ''}
+            ${isManager ? `<button type="button" class="btn-danger-sm" onclick="deleteVehicle(${v.id})"><i class="fa-solid fa-trash"></i></button>` : ''}
+            ${!isManager ? '<span class="muted-sm">-</span>' : ''}
+          </div>
+        </td>
       </tr>
     `).join('')
-    : `<tr><td colspan="7" class="muted-sm">No vehicles registered yet.</td></tr>`;
+    : `<tr><td colspan="7" class="muted-sm">No vehicles matching this filter.</td></tr>`;
 }
 
 function renderSafetyHistoryTable() {
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
   document.getElementById('safetyHistoryBody').innerHTML = state.safetyVerifications.length
     ? state.safetyVerifications.map((sv) => `
       <tr>
@@ -1359,11 +1420,78 @@ function renderSafetyHistoryTable() {
         <td data-label="Check">${esc(sv.check_type.toUpperCase())}</td>
         <td data-label="Status"><span class="badge ${Number(sv.compliant) ? 'badge-green' : 'badge-red'}">${esc(sv.status_label)}</span></td>
         <td data-label="Verified By">${esc(sv.guard_name)}</td>
-        <td data-label="Evidence">${sv.photo_evidence ? `<button class="btn-outline-sm" onclick="viewPhotoModal(${sv.id})"><i class="fa-regular fa-image"></i> View</button>` : '<span class="muted-sm">None</span>'}</td>
+        <td data-label="Action">
+          <div class="status-group">
+            ${sv.photo_evidence ? `<button class="btn-outline-sm" onclick="viewPhotoModal(${sv.id})"><i class="fa-regular fa-image"></i> View</button>` : ''}
+            ${(isManager && !Number(sv.compliant)) ? `<button class="btn-amber-sm" onclick="openVehiclePenaltyModal('${esc(sv.employee_code)}', '${esc(sv.vehicle_number)}', '${esc(sv.vehicle_type)}', '${esc(sv.check_type)}')"><i class="fa-solid fa-gavel"></i> Penalty</button>` : ''}
+            ${(!sv.photo_evidence && !(isManager && !Number(sv.compliant))) ? '<span class="muted-sm">None</span>' : ''}
+          </div>
+        </td>
       </tr>
     `).join('')
     : `<tr><td colspan="7" class="muted-sm">No safety verifications recorded yet.</td></tr>`;
 }
+
+window.openVehiclePenaltyModal = function (empCode, vehNum, vehType, checkType = '') {
+  const emp = state.employees.find((e) => e.emp_code === empCode);
+  const cat = checkType === 'seatbelt' || vehType === 'car'
+    ? 'seatbelt'
+    : (checkType === 'helmet' || vehType === 'bike' ? 'helmet' : 'other');
+  const defaultAmt = cat === 'seatbelt' ? 500 : (cat === 'helmet' ? 500 : 200);
+  openModal(`Issue Vehicle Penalty — ${emp ? emp.name : empCode}`, `
+    <p class="muted-sm" style="margin:0;"><strong>Employee:</strong> ${esc(emp ? emp.name : empCode)} (#${esc(empCode)}) &bull; <strong>Vehicle:</strong> ${esc(vehNum || vehType)}</p>
+    <div class="form-group">
+      <label>Violation Category</label>
+      <select id="vpCat">
+        <option value="helmet" ${cat === 'helmet' ? 'selected' : ''}>Helmet Violation</option>
+        <option value="seatbelt" ${cat === 'seatbelt' ? 'selected' : ''}>Seat Belt Violation</option>
+        <option value="other" ${cat === 'other' ? 'selected' : ''}>Other Vehicle / Safety Violation</option>
+      </select>
+    </div>
+    <div class="form-row-2">
+      <div class="form-group">
+        <label>Penalty Policy</label>
+        <select id="vpMode">
+          <option value="auto">Auto 3-Strike (2 Warnings &rarr; 3rd Penalty)</option>
+          <option value="force_penalty">Direct Penalty Now (+WhatsApp)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Amount (${state.currency})</label>
+        <input type="number" id="vpAmount" value="${defaultAmt}" min="0" />
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Reason / Details</label>
+      <input type="text" id="vpReason" value="Safety violation for vehicle ${esc(vehNum || vehType)}" />
+    </div>
+    <button type="button" class="btn-primary btn-full" onclick="submitVehiclePenalty('${esc(empCode)}')">
+      <i class="fa-brands fa-whatsapp"></i> Save Penalty &amp; Send WhatsApp
+    </button>
+  `);
+};
+
+window.submitVehiclePenalty = async function (empCode) {
+  try {
+    const res = await api('/api/penalties/quick-whatsapp', {
+      method: 'POST',
+      body: {
+        employee_code: empCode,
+        category: document.getElementById('vpCat').value,
+        mode: document.getElementById('vpMode').value,
+        amount: Number(document.getElementById('vpAmount').value || 0),
+        reason: document.getElementById('vpReason').value.trim()
+      }
+    });
+    closeModal();
+    showToast('Vehicle penalty logged! Opening WhatsApp...', 3500);
+    if (res.whatsapp_link) window.open(res.whatsapp_link, '_blank', 'noopener');
+    await refreshNotifications();
+    await loadSafetyTab();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
 
 window.viewPhotoModal = function (svId) {
   const sv = state.safetyVerifications.find((s) => s.id === svId);
@@ -1383,6 +1511,28 @@ window.deleteVehicle = async function (id) {
     showToast(err.message);
   }
 };
+
+document.getElementById('vehEmpSelect')?.addEventListener('change', (e) => {
+  if (e.target.value) document.getElementById('vehEmpCode').value = e.target.value;
+});
+document.getElementById('vehSearchInput')?.addEventListener('input', renderVehiclesTable);
+document.getElementById('svEmpSelect')?.addEventListener('change', (e) => {
+  const code = e.target.value;
+  if (!code) return;
+  const veh = state.vehicles.find((v) => v.employee_code === code);
+  selectForSafety(code, veh?.vehicle_number || '', veh?.vehicle_type || 'bike');
+});
+
+function updateSvPenaltyOptionVisibility() {
+  const wrap = document.getElementById('svPenaltyOptionWrap');
+  if (!wrap) return;
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  const isViolation = document.querySelector('input[name="svCompliant"]:checked')?.value === '0';
+  wrap.classList.toggle('hidden', !(isManager && isViolation));
+}
+document.querySelectorAll('input[name="svCompliant"]').forEach((el) => {
+  el.addEventListener('change', updateSvPenaltyOptionVisibility);
+});
 
 document.getElementById('registerVehicleForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1431,6 +1581,8 @@ async function runGuardLookup() {
 
 window.selectForSafety = function (empCode, vehNum, vehType) {
   document.getElementById('svEmpCode').value = empCode;
+  const sel = document.getElementById('svEmpSelect');
+  if (sel) sel.value = empCode;
   document.getElementById('svVehicleNumber').value = vehNum;
   document.getElementById('svVehicleType').value = vehType || 'bike';
   const checkSel = document.getElementById('svCheckType');
@@ -1498,6 +1650,8 @@ document.getElementById('safetyVerifyForm').addEventListener('submit', async (e)
   e.preventDefault();
   try {
     const compliant = document.querySelector('input[name="svCompliant"]:checked')?.value === '1';
+    const penMode = document.getElementById('svPenaltyMode')?.value || 'auto';
+    const penAmt = document.getElementById('svPenaltyAmount')?.value;
     const res = await api('/api/safety/verify', {
       method: 'POST',
       body: {
@@ -1506,17 +1660,25 @@ document.getElementById('safetyVerifyForm').addEventListener('submit', async (e)
         vehicle_type: document.getElementById('svVehicleType').value,
         check_type: document.getElementById('svCheckType').value,
         compliant,
+        force_penalty: !compliant && penMode === 'force',
+        penalty_amount: !compliant && penAmt !== '' ? Number(penAmt) : undefined,
         remarks: document.getElementById('svRemarks').value.trim(),
         photo_evidence: state.photoEvidenceBase64
       }
     });
-    showToast(compliant
-      ? `Saved: ${res.verification.status_label}`
-      : `Violation logged (${res.verification.status_label}) — sent to Admin for penalty review`);
+    if (compliant) {
+      showToast(`Saved: ${res.verification.status_label}`);
+    } else if (res.whatsapp_link && penMode === 'force') {
+      showToast(`Penalty logged (${res.verification.status_label}) — Opening WhatsApp notice...`, 3500);
+      window.open(res.whatsapp_link, '_blank', 'noopener');
+    } else {
+      showToast(`Violation logged (${res.verification.status_label}) — sent to Admin for penalty review`);
+    }
     e.target.reset();
     state.photoEvidenceBase64 = null;
     document.getElementById('svPhotoPreviewWrap').classList.add('hidden');
     updateComplianceLabels();
+    updateSvPenaltyOptionVisibility();
     await refreshNotifications();
     await loadSafetyTab();
   } catch (err) {
@@ -1533,21 +1695,8 @@ function renderTierBadge(p) {
 }
 
 function populatePenaltyEmployeeDropdowns() {
-  const opts = state.employees.map((e) =>
-    `<option value="${esc(e.emp_code)}">${esc(e.name)} (${esc(e.emp_code)})${e.phone ? ` — ${esc(e.phone)}` : ''}</option>`
-  ).join('');
-  const waSel = document.getElementById('waEmpSelect');
-  const mpSel = document.getElementById('mpEmpSelect');
-  if (waSel) {
-    const prev = waSel.value;
-    waSel.innerHTML = `<option value="">-- Select Employee Name --</option>${opts}`;
-    if (prev) waSel.value = prev;
-  }
-  if (mpSel) {
-    const prev = mpSel.value;
-    mpSel.innerHTML = `<option value="">-- Or Pick Employee Name --</option>${opts}`;
-    if (prev) mpSel.value = prev;
-  }
+  populateEmployeeSelect('waEmpSelect', '-- Select Employee Name --');
+  populateEmployeeSelect('mpEmpSelect', '-- Or Pick Employee Name --');
 }
 
 async function updateWaStrikePreview() {

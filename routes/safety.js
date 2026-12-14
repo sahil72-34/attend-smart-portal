@@ -2,7 +2,7 @@ const express = require('express');
 const { get, all, run, insert } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { getPartsInTimezone } = require('../utils/time');
-const { createNotification } = require('../services/notifier');
+const { createNotification, buildWhatsAppLink } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
 
@@ -54,7 +54,7 @@ router.get('/vehicles', authenticate, async (req, res) => {
   }
 });
 
-router.post('/vehicles', authenticate, requireRole('admin', 'super_admin', 'guard', 'employee'), async (req, res) => {
+router.post('/vehicles', authenticate, requireRole('admin', 'super_admin', 'hr', 'guard', 'employee'), async (req, res) => {
   try {
     const empCode = req.user.role === 'employee'
       ? req.user.employee_code
@@ -107,7 +107,7 @@ router.post('/vehicles', authenticate, requireRole('admin', 'super_admin', 'guar
   }
 });
 
-router.delete('/vehicles/:id', authenticate, requireRole('admin', 'super_admin'), async (req, res) => {
+router.delete('/vehicles/:id', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     const v = await get('SELECT * FROM vehicles WHERE id = ?', [id]);
@@ -246,13 +246,17 @@ router.get('/verifications', authenticate, async (req, res) => {
   }
 });
 
-router.post('/verify', authenticate, requireRole('guard', 'admin', 'super_admin'), async (req, res) => {
+router.post('/verify', authenticate, requireRole('guard', 'admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const empCode = String(req.body.employee_code || '').trim();
     const vehicleNumber = String(req.body.vehicle_number || '').trim().toUpperCase().replace(/\s+/g, '');
     const vehicleType = String(req.body.vehicle_type || 'bike').trim().toLowerCase();
     const checkType = String(req.body.check_type || (vehicleType === 'car' ? 'seatbelt' : 'helmet')).trim().toLowerCase();
     const compliant = req.body.compliant === true || req.body.compliant === 1 || req.body.compliant === '1';
+    const forcePenalty = ['admin', 'super_admin', 'hr'].includes(req.user.role) && Boolean(req.body.force_penalty);
+    const customAmount = req.body.penalty_amount !== undefined && req.body.penalty_amount !== '' && Number(req.body.penalty_amount) >= 0
+      ? Number(req.body.penalty_amount)
+      : null;
     const remarks = String(req.body.remarks || '').trim();
     let photoEvidence = req.body.photo_evidence ? String(req.body.photo_evidence) : null;
 
@@ -318,12 +322,15 @@ router.post('/verify', authenticate, requireRole('guard', 'admin', 'super_admin'
     );
 
     let createdPenalty = null;
+    let whatsappLink = null;
     // IMPORTANT: Safety violations do NOT auto-deduct salary; apply 3-tier policy & HR/Admin review
     if (!compliant) {
       const category = checkType === 'seatbelt' ? 'seatbelt' : (checkType === 'helmet' ? 'helmet' : 'other');
-      const baseAmount = category === 'seatbelt'
-        ? Number(settings?.seatbelt_penalty_amount || 500)
-        : Number(settings?.helmet_penalty_amount || 500);
+      const baseAmount = customAmount !== null
+        ? customAmount
+        : (category === 'seatbelt'
+          ? Number(settings?.seatbelt_penalty_amount || 500)
+          : Number(settings?.helmet_penalty_amount || 500));
 
       createdPenalty = await recordTieredPenaltyAndNotify({
         employee: emp,
@@ -333,8 +340,12 @@ router.post('/verify', authenticate, requireRole('guard', 'admin', 'super_admin'
         violationDate: nowParts.dateStr,
         baseAmount,
         reason: `${statusLabel} (${vehicleNumber || vehicleType}) verified by ${req.user.full_name}${remarks ? ' - ' + remarks : ''}`,
-        settings
+        settings,
+        forcePenalty
       });
+      if (createdPenalty?.whatsapp_message) {
+        whatsappLink = buildWhatsAppLink(emp.phone, settings?.company_whatsapp_number, createdPenalty.whatsapp_message);
+      }
     }
 
     await logAudit({
@@ -352,7 +363,7 @@ router.post('/verify', authenticate, requireRole('guard', 'admin', 'super_admin'
       [ins.id]
     );
 
-    res.status(201).json({ verification, penalty: createdPenalty });
+    res.status(201).json({ verification, penalty: createdPenalty, whatsapp_link: whatsappLink });
   } catch (err) {
     console.error('[Safety Verify Error]', err);
     res.status(500).json({ error: 'Failed to record safety verification.' });
