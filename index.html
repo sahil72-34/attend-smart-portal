@@ -90,10 +90,10 @@
 
         <form id="loginForm" class="auth-form">
           <div class="form-group">
-            <label for="loginUsername">Employee ID, Username or Email</label>
+            <label for="loginUsername">Employee Name, ID, Username or Email</label>
             <div class="input-icon">
               <i class="fa-solid fa-user"></i>
-              <input type="text" id="loginUsername" placeholder="e.g. 106, emp106, admin, hr" autocomplete="username" required />
+              <input type="text" id="loginUsername" placeholder="e.g. dhanashree, saniyamalek, admin, hr" autocomplete="username" required />
             </div>
           </div>
 
@@ -124,7 +124,7 @@
             <button type="button" class="demo-role-btn" data-user="hr" data-pass="Hr@123">
               <i class="fa-solid fa-user-check"></i> HR Manager
             </button>
-            <button type="button" class="demo-role-btn" data-user="emp106" data-pass="Employee@123">
+            <button type="button" class="demo-role-btn" data-user="dhanashree" data-pass="dhanashree@1234">
               <i class="fa-solid fa-id-badge"></i> Employee
             </button>
             <button type="button" class="demo-role-btn" data-user="guard1" data-pass="Guard@123">
@@ -835,7 +835,7 @@
               <input type="checkbox" id="memCreateLogin" checked />
               <span>Create Employee Login Account</span>
             </label>
-            <input type="password" id="memLoginPass" placeholder="Login Password (default: Employee@123)" />
+            <input type="password" id="memLoginPass" placeholder="Login Password (default: <name>@1234)" />
             <button type="submit" class="btn-primary">
               <i class="fa-solid fa-plus"></i> Add Employee
             </button>

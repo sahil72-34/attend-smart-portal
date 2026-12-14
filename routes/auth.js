@@ -11,6 +11,7 @@ const {
 const { logAudit } = require('../services/audit');
 const { verifyOfficeNetwork, getClientIp } = require('../utils/network');
 const { getPartsInTimezone } = require('../utils/time');
+const { makeEmployeeSlug } = require('../db/seed');
 
 const router = express.Router();
 
@@ -42,19 +43,33 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Employee ID / Username / Email and password are required.' });
     }
 
+    const normalizedIdentifier = makeEmployeeSlug(identifier, identifier);
     const user = await get(
       `SELECT * FROM users
        WHERE LOWER(username) = LOWER(?)
           OR LOWER(email) = LOWER(?)
-          OR (role = 'employee' AND LOWER(COALESCE(employee_code, '')) = LOWER(?))`,
-      [identifier, identifier, identifier]
+          OR (role = 'employee' AND (
+            LOWER(COALESCE(employee_code, '')) = LOWER(?)
+            OR LOWER(REPLACE(username, ' ', '')) = ?
+            OR LOWER(REPLACE(full_name, ' ', '')) = ?
+          ))`,
+      [identifier, identifier, identifier, normalizedIdentifier, normalizedIdentifier]
     );
 
     if (!user || !Number(user.is_active)) {
       return res.status(401).json({ error: 'Invalid credentials or inactive account.' });
     }
 
-    const valid = await bcrypt.compare(password, user.password_hash);
+    let valid = await bcrypt.compare(password, user.password_hash);
+    if (!valid && user.role === 'employee') {
+      // Allow case/space variations (e.g. "Dhanashree@1234" or "Saniya Malek@1234") ONLY when still on default <name>@1234 password
+      const slug = makeEmployeeSlug(user.full_name || user.username, user.employee_code);
+      const canonicalDefault = `${slug}@1234`;
+      const normalizedInputPass = password.trim().toLowerCase().replace(/\s+/g, '');
+      if (normalizedInputPass === canonicalDefault) {
+        valid = await bcrypt.compare(canonicalDefault, user.password_hash);
+      }
+    }
     if (!valid) {
       await logAudit({
         req,

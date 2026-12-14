@@ -2094,7 +2094,7 @@ document.getElementById('addMemberForm').addEventListener('submit', async (e) =>
         email: document.getElementById('memEmail').value.trim(),
         work_mode: document.getElementById('memWorkMode').value,
         create_login: document.getElementById('memCreateLogin').checked,
-        password: document.getElementById('memLoginPass').value || 'Employee@123'
+        password: document.getElementById('memLoginPass').value || undefined
       }
     });
     e.target.reset();

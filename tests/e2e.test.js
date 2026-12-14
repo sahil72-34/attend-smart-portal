@@ -81,7 +81,7 @@ test('2. Role-based logins (Admin, Super Admin, Employee, Security Guard) & RBAC
   const superAdmin = await loginAs('superadmin', 'SuperAdmin@123');
   assert.equal(superAdmin.user.role, 'super_admin');
 
-  const emp = await loginAs('emp106', 'Employee@123');
+  const emp = await loginAs('dhanashree', 'dhanashree@1234');
   assert.equal(emp.user.role, 'employee');
   assert.equal(emp.user.employee_code, '106');
 
@@ -106,8 +106,8 @@ test('2. Role-based logins (Admin, Super Admin, Employee, Security Guard) & RBAC
 
 test('3. Server-side network verification, Check-in, Duplicate block, Late status & Check-out', async () => {
   const admin = await loginAs('admin', 'Admin@123');
-  const emp1 = await loginAs('emp106', 'Employee@123');
-  const emp2 = await loginAs('emp107', 'Employee@123');
+  const emp1 = await loginAs('dhanashree', 'dhanashree@1234');
+  const emp2 = await loginAs('disha', 'disha@1234');
 
   // Set office start time to 00:00 with 0 grace so emp101 check-in is guaranteed Late,
   // and keep authorized IP list strict to test network blocking
@@ -162,8 +162,8 @@ test('3. Server-side network verification, Check-in, Duplicate block, Late statu
   assert.equal(checkOut.status, 200);
   assert.ok(checkOut.data.record.check_out_time);
 
-  // Concurrent check-in test for emp107 & emp108
-  const emp3 = await loginAs('emp108', 'Employee@123');
+  // Concurrent check-in test for Disha (107) & Manav (108)
+  const emp3 = await loginAs('manav', 'manav@1234');
   const [c2, c3] = await Promise.all([
     reqJson('/api/attendance/check-in', { method: 'POST', cookie: emp2.cookie, headers: { 'x-forwarded-for': '192.168.10.88' }, body: {} }),
     reqJson('/api/attendance/check-in', { method: 'POST', cookie: emp3.cookie, headers: { 'x-forwarded-for': '192.168.10.89' }, body: {} })
@@ -174,7 +174,7 @@ test('3. Server-side network verification, Check-in, Duplicate block, Late statu
 
 test('4. Security Guard lookup, Helmet & Seat Belt verification, Penalty Review & Notifications', async () => {
   const guard = await loginAs('guard1', 'Guard@123');
-  const emp1 = await loginAs('emp106', 'Employee@123');
+  const emp1 = await loginAs('dhanashree', 'dhanashree@1234');
 
   // Guard searches vehicle number
   const lookup = await reqJson('/api/safety/lookup?q=GJ01AB1066', { cookie: guard.cookie });
@@ -412,8 +412,8 @@ test('6. Exact 24 company employees (including Saniya Malek, Dipak Padhiyar, Raj
 
 test('7. Online Attendance mode, GPS Location verification, Regular-vs-Different Red Flag & Set Regular Location', async () => {
   const hr = await loginAs('hr', 'Hr@123');
-  const sahil = await loginAs('emp124', 'Employee@123');
-  const rina = await loginAs('emp125', 'Employee@123');
+  const sahil = await loginAs('sahil', 'sahil@1234');
+  const rina = await loginAs('rina', 'rina@1234');
 
   // Online check-in without GPS must fail with 400
   const noGps = await reqJson('/api/attendance/check-in', {
@@ -486,7 +486,7 @@ test('7. Online Attendance mode, GPS Location verification, Regular-vs-Different
 test('8. Quick Employee WhatsApp (2 Warnings + 3rd Penalty), Strict Wi-Fi Only & Live Location Ping', async () => {
   const hr = await loginAs('hr', 'Hr@123');
   const admin = await loginAs('admin', 'NewAdminPassword@123');
-  const mayur = await loginAs('emp110', 'Employee@123');
+  const mayur = await loginAs('mayur', 'mayur@1234');
 
   // 1) 1st Warning -> 2nd Final Warning -> 3rd Pay Penalty via /api/penalties/quick-whatsapp
   const strikes0 = await reqJson('/api/penalties/employee-strikes/110', { cookie: hr.cookie });
@@ -577,7 +577,7 @@ test('8. Quick Employee WhatsApp (2 Warnings + 3rd Penalty), Strict Wi-Fi Only &
     cookie: hr.cookie,
     body: { work_mode: 'office' }
   });
-  const chandresh = await loginAs('emp111', 'Employee@123');
+  const chandresh = await loginAs('chandresh', 'chandresh@1234');
   const blockedEmpMode = await reqJson('/api/attendance/check-in', {
     method: 'POST',
     cookie: chandresh.cookie,
@@ -596,21 +596,42 @@ test('8. Quick Employee WhatsApp (2 Warnings + 3rd Penalty), Strict Wi-Fi Only &
   assert.ok(offWifiAttempt.data.live_location.location_label.includes('Tried Present Off-WiFi'));
 });
 
-test('9. Employee logs in with Employee ID, changes own password, marks only own Present attendance', async () => {
-  // Login using bare Employee ID '126' (Saniya Malek)
-  const saniya = await loginAs('126', 'Employee@123');
+test('9. Employee logs in with Name or ID + <name>@1234, changes own password, marks only own Present attendance', async () => {
+  // Wrong/legacy password or another employee password must fail (401)
+  const badOld = await reqJson('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'Saniya Malek', password: 'Employee@123' }
+  });
+  assert.equal(badOld.status, 401);
+
+  const wrongEmpPass = await reqJson('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'Saniya Malek', password: 'dhanashree@1234' }
+  });
+  assert.equal(wrongEmpPass.status, 401);
+
+  // Login using Employee Name 'Saniya Malek' + 'Saniya Malek@1234' -> only Saniya Malek (126)
+  const saniya = await loginAs('Saniya Malek', 'Saniya Malek@1234');
   assert.equal(saniya.user.role, 'employee');
   assert.equal(saniya.user.employee_code, '126');
+  assert.equal(saniya.user.username, 'saniyamalek');
 
   // Employee changes their own password
   const cpRes = await reqJson('/api/auth/change-password', {
     method: 'POST',
     cookie: saniya.cookie,
-    body: { currentPassword: 'Employee@123', newPassword: 'SaniyaNew@123' }
+    body: { currentPassword: 'saniyamalek@1234', newPassword: 'SaniyaNew@123' }
   });
   assert.equal(cpRes.status, 200);
 
-  const saniyaNew = await loginAs('126', 'SaniyaNew@123');
+  // Old default password must no longer work after custom password change
+  const oldAfterChange = await reqJson('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'saniyamalek', password: 'saniyamalek@1234' }
+  });
+  assert.equal(oldAfterChange.status, 401);
+
+  const saniyaNew = await loginAs('saniyamalek', 'SaniyaNew@123');
   assert.equal(saniyaNew.user.employee_code, '126');
 
   // Employee cannot mark another employee's attendance via /manual (403)
@@ -682,7 +703,7 @@ test('11. Offline check-in outside company network with GPS flags off-company lo
     body: { enforce_office_network: false, strict_wifi_only: false }
   });
 
-  const raj = await loginAs('128', 'Employee@123');
+  const raj = await loginAs('raj', 'raj@1234');
   const offLocCheckIn = await reqJson('/api/attendance/check-in', {
     method: 'POST',
     cookie: raj.cookie,

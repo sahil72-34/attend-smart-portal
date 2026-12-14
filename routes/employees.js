@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { get, all, run, insert } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { logAudit } = require('../services/audit');
+const { makeEmployeeSlug } = require('../db/seed');
 
 const router = express.Router();
 
@@ -48,7 +49,8 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async 
     const email = String(req.body.email || '').trim().toLowerCase();
     const workMode = ['office', 'online', 'both'].includes(req.body.work_mode) ? req.body.work_mode : 'both';
     const createLogin = Boolean(req.body.create_login);
-    const loginPassword = String(req.body.password || 'Employee@123');
+    const nameSlug = makeEmployeeSlug(name, empCode);
+    const loginPassword = String(req.body.password || `${nameSlug}@1234`);
 
     if (!empCode || !name || !department) {
       return res.status(400).json({ error: 'Employee ID, Name, and Department are required.' });
@@ -67,7 +69,11 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async 
 
     let loginInfo = null;
     if (createLogin) {
-      const username = `emp${empCode}`.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
+      let username = nameSlug;
+      const conflictUsername = await get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [username]);
+      if (conflictUsername) {
+        username = `${nameSlug}${empCode}`.replace(/[^a-z0-9]/g, '');
+      }
       const userEmail = email || `${username}@attendx.local`;
       const existingUser = await get(
         'SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)',
@@ -80,7 +86,7 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async 
            VALUES (?, ?, ?, 'employee', ?, ?)`,
           [username, userEmail, hash, name, empCode]
         );
-        loginInfo = { username, email: userEmail };
+        loginInfo = { username, email: userEmail, default_password: loginPassword };
       }
     }
 

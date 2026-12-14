@@ -67,6 +67,11 @@ const ROLE_DEFINITIONS = [
   }
 ];
 
+function makeEmployeeSlug(name, empCode = '') {
+  const slug = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return slug || `emp${String(empCode || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`;
+}
+
 async function seedDatabase() {
   for (const r of ROLE_DEFINITIONS) {
     await run(
@@ -160,13 +165,8 @@ async function seedDatabase() {
   }
 
   // Seed initial users & ensure HR user exists
-  const existingUserRows = await all('SELECT username FROM users');
+  const existingUserRows = await all('SELECT id, username, role, employee_code FROM users');
   const existingUsernames = new Set(existingUserRows.map((r) => r.username.toLowerCase()));
-  let empHash = null;
-  const getEmpHash = async () => {
-    if (!empHash) empHash = await bcrypt.hash('Employee@123', 10);
-    return empHash;
-  };
 
   if (existingUsernames.size === 0) {
     const adminHash = await bcrypt.hash('Admin@123', 10);
@@ -203,15 +203,40 @@ async function seedDatabase() {
   }
 
   for (const emp of companyEmployees) {
-    const uname = `emp${emp.code}`;
-    if (!existingUsernames.has(uname)) {
-      const existsUser = await get('SELECT id FROM users WHERE username = ? OR email = ?', [uname, emp.email]);
+    const nameSlug = makeEmployeeSlug(emp.name, emp.code);
+    const defaultPassword = `${nameSlug}@1234`;
+    const legacyUname = `emp${emp.code}`;
+
+    // Check if an account already exists for this employee (either legacy emp<code> or name-based)
+    const existingByCode = await get(
+      `SELECT id, username FROM users WHERE role = 'employee' AND employee_code = ?`,
+      [emp.code]
+    );
+
+    if (existingByCode) {
+      // One-time migration from legacy emp<code> username / Employee@123 password to <name> / <name>@1234
+      if (existingByCode.username.toLowerCase() === legacyUname.toLowerCase() && !existingUsernames.has(nameSlug)) {
+        const hash = await bcrypt.hash(defaultPassword, 10);
+        await run(
+          `UPDATE users SET username = ?, full_name = ?, password_hash = ? WHERE id = ?`,
+          [nameSlug, emp.name, hash, existingByCode.id]
+        );
+        existingUsernames.delete(existingByCode.username.toLowerCase());
+        existingUsernames.add(nameSlug);
+      }
+      continue;
+    }
+
+    if (!existingUsernames.has(nameSlug)) {
+      const existsUser = await get('SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)', [nameSlug, emp.email]);
       if (!existsUser) {
+        const hash = await bcrypt.hash(defaultPassword, 10);
         await insert(
           `INSERT INTO users (username, email, password_hash, role, full_name, employee_code)
            VALUES (?, ?, ?, 'employee', ?, ?)`,
-          [uname, emp.email, await getEmpHash(), emp.name, emp.code]
+          [nameSlug, emp.email, hash, emp.name, emp.code]
         );
+        existingUsernames.add(nameSlug);
       }
     }
   }
@@ -235,4 +260,4 @@ async function seedDatabase() {
   }
 }
 
-module.exports = { seedDatabase, ROLE_DEFINITIONS };
+module.exports = { seedDatabase, ROLE_DEFINITIONS, makeEmployeeSlug };
