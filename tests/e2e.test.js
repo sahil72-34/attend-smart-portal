@@ -595,3 +595,45 @@ test('8. Quick Employee WhatsApp (2 Warnings + 3rd Penalty), Strict Wi-Fi Only &
   assert.equal(offWifiAttempt.status, 200);
   assert.ok(offWifiAttempt.data.live_location.location_label.includes('Tried Present Off-WiFi'));
 });
+
+test('9. Employee logs in with Employee ID, changes own password, marks only own Present attendance', async () => {
+  // Login using bare Employee ID '126' (Saniya Malek)
+  const saniya = await loginAs('126', 'Employee@123');
+  assert.equal(saniya.user.role, 'employee');
+  assert.equal(saniya.user.employee_code, '126');
+
+  // Employee changes their own password
+  const cpRes = await reqJson('/api/auth/change-password', {
+    method: 'POST',
+    cookie: saniya.cookie,
+    body: { currentPassword: 'Employee@123', newPassword: 'SaniyaNew@123' }
+  });
+  assert.equal(cpRes.status, 200);
+
+  const saniyaNew = await loginAs('126', 'SaniyaNew@123');
+  assert.equal(saniyaNew.user.employee_code, '126');
+
+  // Employee cannot mark another employee's attendance via /manual (403)
+  const forbiddenOther = await reqJson('/api/attendance/manual', {
+    method: 'POST',
+    cookie: saniyaNew.cookie,
+    body: { action: 'single', employee_code: '127', status: 'P' }
+  });
+  assert.equal(forbiddenOther.status, 403);
+
+  // Employee marks own Present on Company Wi-Fi even if body tries another employee_code
+  const selfPresent = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: saniyaNew.cookie,
+    headers: { 'x-forwarded-for': '192.168.10.66' },
+    body: { mode: 'offline', employee_code: '127' }
+  });
+  assert.equal(selfPresent.status, 201);
+  assert.equal(selfPresent.data.record.employee_code, '126');
+
+  // Employee summary only returns own data (no register of other employees)
+  const mySummary = await reqJson('/api/attendance/summary', { cookie: saniyaNew.cookie });
+  assert.equal(mySummary.status, 200);
+  assert.equal(mySummary.data.register, undefined);
+  assert.equal(mySummary.data.todayRecord.employee_code, '126');
+});

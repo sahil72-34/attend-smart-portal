@@ -2336,6 +2336,7 @@ const openChangePasswordModal = () => {
 
 document.getElementById('openAccountModalBtn').addEventListener('click', openChangePasswordModal);
 document.getElementById('sidebarChangePasswordBtn').addEventListener('click', openChangePasswordModal);
+document.getElementById('empChangePasswordBtn')?.addEventListener('click', openChangePasswordModal);
 
 document.getElementById('inlineChangePasswordForm').addEventListener('submit', async (e) => {
   e.preventDefault();

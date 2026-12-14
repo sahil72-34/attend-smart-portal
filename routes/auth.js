@@ -39,12 +39,15 @@ router.post('/login', async (req, res) => {
     const password = String(req.body.password || '');
 
     if (!identifier || !password) {
-      return res.status(400).json({ error: 'Username/Email and password are required.' });
+      return res.status(400).json({ error: 'Employee ID / Username / Email and password are required.' });
     }
 
     const user = await get(
-      `SELECT * FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)`,
-      [identifier, identifier]
+      `SELECT * FROM users
+       WHERE LOWER(username) = LOWER(?)
+          OR LOWER(email) = LOWER(?)
+          OR (role = 'employee' AND LOWER(COALESCE(employee_code, '')) = LOWER(?))`,
+      [identifier, identifier, identifier]
     );
 
     if (!user || !Number(user.is_active)) {

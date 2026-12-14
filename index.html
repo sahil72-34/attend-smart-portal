@@ -90,10 +90,10 @@
 
         <form id="loginForm" class="auth-form">
           <div class="form-group">
-            <label for="loginUsername">Username or Email</label>
+            <label for="loginUsername">Employee ID, Username or Email</label>
             <div class="input-icon">
               <i class="fa-solid fa-user"></i>
-              <input type="text" id="loginUsername" placeholder="e.g. admin, hr, emp106, guard1" autocomplete="username" required />
+              <input type="text" id="loginUsername" placeholder="e.g. 106, emp106, admin, hr" autocomplete="username" required />
             </div>
           </div>
 
@@ -277,10 +277,13 @@
                 <i class="fa-solid fa-wifi"></i> Mark Present (Company Wi-Fi)
               </button>
               <button id="overviewCheckInOnlineBtn" class="btn-primary" type="button" style="padding: 13px 20px; font-size: 14px;">
-                <i class="fa-solid fa-location-dot"></i> Online Check-In (GPS)
+                <i class="fa-solid fa-location-dot"></i> Online Present (GPS)
               </button>
               <button id="overviewCheckOutBtn" class="btn-amber-lg" type="button">
                 <i class="fa-solid fa-door-open"></i> Check Out
+              </button>
+              <button id="empChangePasswordBtn" class="btn-outline-sm" type="button">
+                <i class="fa-solid fa-key"></i> Change Password
               </button>
             </div>
           </div>
