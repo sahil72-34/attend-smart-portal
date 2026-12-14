@@ -2,10 +2,10 @@ const { get, insert } = require('../db');
 const { createNotification } = require('./notifier');
 
 /**
- * Applies the 3-tier progressive penalty & WhatsApp notification policy:
- *  - 1st violation: Automatically Waived (Maaf / warning only) when auto_waive_first_penalty is enabled.
- *  - 2nd violation: Pending HR/Admin review + WhatsApp warning message from company number (9104630598).
- *  - 3rd+ violation (or 3x Late): Pending HR/Admin review + Pay Penalty WhatsApp notice from company number (9104630598).
+ * Applies the 3-tier progressive warning & penalty WhatsApp policy:
+ *  - 1st violation: Waived (₹0) + 1st Warning WhatsApp message (Warning 1/2).
+ *  - 2nd violation: Pending review + 2nd Final Warning WhatsApp message (Warning 2/2).
+ *  - 3rd+ violation (or 3x Late): Pending review + Pay Penalty WhatsApp notice from company number.
  */
 async function recordTieredPenaltyAndNotify({
   employee,
@@ -15,7 +15,8 @@ async function recordTieredPenaltyAndNotify({
   violationDate,
   baseAmount,
   reason,
-  settings
+  settings,
+  forcePenalty = false
 }) {
   const empCode = employee.emp_code;
   const currency = settings?.currency_symbol || '₹';
@@ -23,13 +24,13 @@ async function recordTieredPenaltyAndNotify({
   const companyWa = settings?.company_whatsapp_number || '9104630598';
   const threshold = Number(settings?.repeat_violation_threshold || 3);
 
-  // Count prior violations for this category (or total across all categories for safety/late tracking)
+  // Count prior violations for this category
   const priorCategoryRow = await get(
     `SELECT COUNT(*) AS cnt FROM penalties WHERE employee_code = ? AND category = ?`,
     [empCode, category]
   );
   const repeatCount = Number(priorCategoryRow?.cnt || 0) + 1;
-  const isRepeatOffender = repeatCount >= threshold ? 1 : 0;
+  const isRepeatOffender = (repeatCount >= threshold || forcePenalty) ? 1 : 0;
 
   const autoWaiveFirst = settings?.auto_waive_first_penalty !== undefined
     ? Boolean(Number(settings.auto_waive_first_penalty))
@@ -58,27 +59,34 @@ async function recordTieredPenaltyAndNotify({
         ? 'Seat Belt Violation'
         : 'Policy Violation';
 
-  if (repeatCount === 1 && autoWaiveFirst) {
-    // 1st violation: automatically waived / maaf
+  if (!forcePenalty && repeatCount === 1 && autoWaiveFirst) {
+    // 1st violation: automatically waived (₹0) + 1st Warning WhatsApp message
     status = 'waived';
     adjustedAmount = 0;
     tierAction = 'auto_waived_1st';
-    adminNotes = '1st time violation automatically waived (Maaf - Warning Only).';
+    adminNotes = '1st time violation automatically waived (Warning 1/2 Sent).';
     reviewedBy = 'auto-policy';
     reviewedAt = new Date().toISOString();
-  } else if (repeatCount === 2) {
-    // 2nd violation: WhatsApp warning alert from company number
+    whatsappDispatched = 1;
+    whatsappMessage =
+      `[${companyName} Warning 1/2 | Company WhatsApp: ${companyWa}]\n` +
+      `Hello ${employee.name} (ID: ${empCode}),\n` +
+      `This is your 1st WARNING for ${categoryLabel} (${violationDate}).\n` +
+      `Details: ${reason}.\n` +
+      `Is baar aapki penalty maaf (₹0) hai, lekin kripya dhyan rakhein — 2nd warning ke baad 3rd baar me ${currency}${baseAmount} penalty pay karni hogi.`;
+  } else if (!forcePenalty && repeatCount === 2) {
+    // 2nd violation: Final Warning WhatsApp alert (Warning 2/2)
     status = 'pending';
     tierAction = 'whatsapp_warning_2nd';
     whatsappDispatched = waOnSecond ? 1 : 0;
     whatsappMessage =
-      `[${companyName} Alert | Company WhatsApp: ${companyWa}]\n` +
+      `[${companyName} Final Warning 2/2 | Company WhatsApp: ${companyWa}]\n` +
       `Hello ${employee.name} (ID: ${empCode}),\n` +
-      `This is your 2nd ${categoryLabel} notice (${violationDate}).\n` +
+      `This is your 2nd & FINAL WARNING for ${categoryLabel} (${violationDate}).\n` +
       `Details: ${reason}.\n` +
-      `Your 1st violation was waived. Please follow company rules — on the 3rd violation, a ${currency}${baseAmount} penalty will be payable.`;
+      `Aapki 1st galti maaf hui thi. Yeh aakhri warning hai — 3rd baar me sidha ${currency}${baseAmount} penalty pay karni hogi!`;
   } else {
-    // 3rd+ violation (including 3 times late): Pay penalty WhatsApp notice from company number
+    // 3rd+ violation (or forced penalty): Pay penalty WhatsApp notice from company number
     status = 'pending';
     tierAction = 'whatsapp_pay_3rd';
     whatsappDispatched = waOnThird ? 1 : 0;
@@ -124,16 +132,19 @@ async function recordTieredPenaltyAndNotify({
     await createNotification({
       employeeCode: empCode,
       type: `${category}_1st_waived`,
-      title: `1st ${categoryLabel} Waived (Maaf)`,
-      message: `Your 1st ${categoryLabel} on ${violationDate} has been automatically waived as a goodwill warning. Please stay punctual & safe.`,
-      severity: 'info'
+      title: `1st ${categoryLabel} Warning (Waived)`,
+      message: `1st Warning (1/2): ${reason}. Penalty waived (₹0) — 3rd strike will incur ${currency}${baseAmount}.`,
+      severity: 'warning',
+      sendWhatsApp: true,
+      recipientPhone: employee.phone,
+      whatsappText: whatsappMessage
     });
     await createNotification({
       targetRole: 'hr',
       employeeCode: empCode,
       type: `${category}_1st_waived_hr`,
-      title: `1st ${categoryLabel} Auto-Waived: ${employee.name}`,
-      message: `${employee.name} (${empCode}) 1st ${categoryLabel} waived automatically (${reason}).`,
+      title: `1st Warning Sent: ${employee.name} (${empCode})`,
+      message: `${employee.name} (${empCode}) received 1st ${categoryLabel} Warning (Waived, WhatsApp ready).`,
       severity: 'info'
     });
   } else if (tierAction === 'whatsapp_warning_2nd') {

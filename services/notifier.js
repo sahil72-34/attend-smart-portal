@@ -40,6 +40,12 @@ function normalizePhoneForWhatsApp(rawPhone) {
   return digits;
 }
 
+function buildWhatsAppLink(recipientPhone, companyWaNumber, text) {
+  const targetPhone = normalizePhoneForWhatsApp(recipientPhone || '');
+  const fallback = normalizePhoneForWhatsApp(companyWaNumber || '9104630598') || '919104630598';
+  return `https://wa.me/${targetPhone || fallback}?text=${encodeURIComponent(text || '')}`;
+}
+
 /**
  * Dispatches outbound WhatsApp (Cloud API when token is set, or ready-to-send company link from 9104630598),
  * Email, and Webhook integrations without blocking the primary HTTP request.
@@ -169,5 +175,6 @@ module.exports = {
   addSseClient,
   createNotification,
   getNotificationsForUser,
-  normalizePhoneForWhatsApp
+  normalizePhoneForWhatsApp,
+  buildWhatsAppLink
 };

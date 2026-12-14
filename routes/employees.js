@@ -46,6 +46,7 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async 
     const designation = String(req.body.designation || 'Staff').trim();
     const phone = String(req.body.phone || '').trim();
     const email = String(req.body.email || '').trim().toLowerCase();
+    const workMode = ['office', 'online', 'both'].includes(req.body.work_mode) ? req.body.work_mode : 'both';
     const createLogin = Boolean(req.body.create_login);
     const loginPassword = String(req.body.password || 'Employee@123');
 
@@ -59,9 +60,9 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async 
     }
 
     await insert(
-      `INSERT INTO employees (emp_code, name, department, designation, phone, email)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [empCode, name, department, designation, phone, email]
+      `INSERT INTO employees (emp_code, name, department, designation, phone, email, work_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [empCode, name, department, designation, phone, email, workMode]
     );
 
     let loginInfo = null;
@@ -110,13 +111,14 @@ router.put('/:code', authenticate, requireRole('admin', 'super_admin', 'hr'), as
     const designation = req.body.designation !== undefined ? String(req.body.designation).trim() : existing.designation;
     const phone = req.body.phone !== undefined ? String(req.body.phone).trim() : existing.phone;
     const email = req.body.email !== undefined ? String(req.body.email).trim().toLowerCase() : existing.email;
+    const workMode = ['office', 'online', 'both'].includes(req.body.work_mode) ? req.body.work_mode : (existing.work_mode || 'both');
     const isActive = req.body.is_active !== undefined ? (req.body.is_active ? 1 : 0) : existing.is_active;
 
     await run(
       `UPDATE employees
-       SET name = ?, department = ?, designation = ?, phone = ?, email = ?, is_active = ?
+       SET name = ?, department = ?, designation = ?, phone = ?, email = ?, work_mode = ?, is_active = ?
        WHERE emp_code = ?`,
-      [name, department, designation, phone, email, isActive, code]
+      [name, department, designation, phone, email, workMode, isActive, code]
     );
 
     await logAudit({

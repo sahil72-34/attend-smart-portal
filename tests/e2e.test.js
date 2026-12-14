@@ -481,3 +481,116 @@ test('7. Online Attendance mode, GPS Location verification, Regular-vs-Different
   const rinaRow = summary.data.register.find((r) => r.emp_code === '125');
   assert.equal(rinaRow.todayRecord.location_is_different, 0);
 });
+
+test('8. Quick Employee WhatsApp (2 Warnings + 3rd Penalty), Strict Wi-Fi Only & Live Location Ping', async () => {
+  const hr = await loginAs('hr', 'Hr@123');
+  const admin = await loginAs('admin', 'NewAdminPassword@123');
+  const mayur = await loginAs('emp110', 'Employee@123');
+
+  // 1) 1st Warning -> 2nd Final Warning -> 3rd Pay Penalty via /api/penalties/quick-whatsapp
+  const strikes0 = await reqJson('/api/penalties/employee-strikes/110', { cookie: hr.cookie });
+  assert.equal(strikes0.status, 200);
+  assert.equal(strikes0.data.employee.emp_code, '110');
+
+  const w1 = await reqJson('/api/penalties/quick-whatsapp', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { employee_code: '110', category: 'other', mode: 'auto', reason: '1st warning test' }
+  });
+  assert.equal(w1.status, 201);
+  assert.equal(w1.data.tier_action, 'auto_waived_1st');
+  assert.equal(w1.data.penalty.whatsapp_dispatched, 1);
+  assert.ok(w1.data.whatsapp_link.startsWith('https://wa.me/'));
+
+  const w2 = await reqJson('/api/penalties/quick-whatsapp', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { employee_code: '110', category: 'other', mode: 'auto', reason: '2nd warning test' }
+  });
+  assert.equal(w2.status, 201);
+  assert.equal(w2.data.tier_action, 'whatsapp_warning_2nd');
+
+  const w3 = await reqJson('/api/penalties/quick-whatsapp', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { employee_code: '110', category: 'other', mode: 'auto', amount: 300, reason: '3rd penalty test' }
+  });
+  assert.equal(w3.status, 201);
+  assert.equal(w3.data.tier_action, 'whatsapp_pay_3rd');
+  assert.equal(w3.data.penalty.amount, 300);
+
+  // 2) Off-WiFi live location ping shares location & detects sudden location change
+  const ping1 = await reqJson('/api/attendance/location-ping', {
+    method: 'POST',
+    cookie: mayur.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.99' },
+    body: { latitude: 23.0225, longitude: 72.5714, accuracy: 20, source: 'off_wifi' }
+  });
+  assert.equal(ping1.status, 200);
+  assert.equal(ping1.data.ok, true);
+
+  // Set regular location, then ping 10km away -> location_changed = true
+  await reqJson('/api/attendance/set-regular-location', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { employee_code: '110', latitude: 23.0225, longitude: 72.5714 }
+  });
+  const ping2 = await reqJson('/api/attendance/location-ping', {
+    method: 'POST',
+    cookie: mayur.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.99' },
+    body: { latitude: 23.1100, longitude: 72.6600, accuracy: 20, source: 'online_live' }
+  });
+  assert.equal(ping2.status, 200);
+  assert.equal(ping2.data.location_changed, true);
+  assert.equal(ping2.data.live_location.location_is_different, 1);
+
+  // 3) Strict Company Wi-Fi Only mode blocks external check-in (even online), allows office Wi-Fi
+  const strictOn = await reqJson('/api/settings', {
+    method: 'PUT',
+    cookie: admin.cookie,
+    body: { strict_wifi_only: true, enforce_office_network: true, authorized_ips_list: ['192.168.10.0/24'] }
+  });
+  assert.equal(strictOn.status, 200);
+  assert.equal(strictOn.data.settings.strict_wifi_only, true);
+
+  const blockedOnline = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: mayur.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.99' },
+    body: { mode: 'online', latitude: 23.0225, longitude: 72.5714 }
+  });
+  assert.equal(blockedOnline.status, 403);
+
+  const allowedWifi = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: mayur.cookie,
+    headers: { 'x-forwarded-for': '192.168.10.55' },
+    body: { mode: 'offline' }
+  });
+  assert.equal(allowedWifi.status, 201);
+
+  // 4) Per-employee work_mode='office' blocks online check-in & off_wifi_attempt logs red live location alert
+  await reqJson('/api/employees/111', {
+    method: 'PUT',
+    cookie: hr.cookie,
+    body: { work_mode: 'office' }
+  });
+  const chandresh = await loginAs('emp111', 'Employee@123');
+  const blockedEmpMode = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: chandresh.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.99' },
+    body: { mode: 'online', latitude: 23.05, longitude: 72.58 }
+  });
+  assert.equal(blockedEmpMode.status, 403);
+
+  const offWifiAttempt = await reqJson('/api/attendance/location-ping', {
+    method: 'POST',
+    cookie: chandresh.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.99' },
+    body: { latitude: 23.05, longitude: 72.58, accuracy: 15, source: 'off_wifi_attempt' }
+  });
+  assert.equal(offWifiAttempt.status, 200);
+  assert.ok(offWifiAttempt.data.live_location.location_label.includes('Tried Present Off-WiFi'));
+});

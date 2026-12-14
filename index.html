@@ -36,8 +36,8 @@
         </div>
       </div>
       <div class="login-top-actions">
-        <button id="installPwaBtnLogin" class="btn-outline-sm hidden" type="button">
-          <i class="fa-solid fa-mobile-screen-button"></i> Install App
+        <button id="installPwaBtnLogin" class="btn-outline-sm" type="button">
+          <i class="fa-solid fa-download"></i> Download App
         </button>
         <button id="themeToggleLogin" class="icon-btn" type="button" title="Toggle Light/Dark Mode">
           <i class="fa-solid fa-sun"></i>
@@ -192,8 +192,8 @@
           </div>
         </div>
         <div class="sidebar-footer-actions">
-          <button id="installPwaBtn" class="export-btn hidden" type="button">
-            <i class="fa-solid fa-download"></i> Install App
+          <button id="installPwaBtn" class="export-btn" type="button">
+            <i class="fa-solid fa-mobile-screen-button"></i> Download / Install App
           </button>
           <button id="exportExcelBtn" class="export-btn" type="button">
             <i class="fa-solid fa-file-excel"></i> Quick Excel Export
@@ -268,7 +268,7 @@
             </div>
             <div class="checkin-cta-group">
               <button id="overviewCheckInOfflineBtn" class="btn-success-lg" type="button">
-                <i class="fa-solid fa-wifi"></i> Offline Check-In
+                <i class="fa-solid fa-wifi"></i> Mark Present (Company Wi-Fi)
               </button>
               <button id="overviewCheckInOnlineBtn" class="btn-primary" type="button" style="padding: 13px 20px; font-size: 14px;">
                 <i class="fa-solid fa-location-dot"></i> Online Check-In (GPS)
@@ -278,6 +278,34 @@
               </button>
             </div>
           </div>
+          <div id="empLiveLocationCard" class="live-loc-banner hidden">
+            <div>
+              <strong id="empLiveLocTitle"><i class="fa-solid fa-location-crosshairs"></i> Live Location Status</strong>
+              <p id="empLiveLocText" class="muted-sm" style="margin: 4px 0 0;">Detecting GPS location...</p>
+            </div>
+            <div class="toolbar-actions">
+              <button id="empShareLocationBtn" class="btn-outline-sm" type="button">
+                <i class="fa-solid fa-rotate"></i> Refresh &amp; Share Location
+              </button>
+              <a id="empOpenMapLink" href="#" target="_blank" rel="noopener" class="btn-outline-sm hidden" style="text-decoration: none;">
+                <i class="fa-solid fa-map-location-dot"></i> View Map
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Live Online & Off-WiFi Location Monitor -->
+        <div id="adminLiveLocationsCard" class="card-box form-pad hidden" style="margin-bottom: 20px;">
+          <div class="card-head-row" style="margin-bottom: 12px;">
+            <div>
+              <h3><i class="fa-solid fa-satellite-dish"></i> Live Employee Locations (Online &amp; Off-WiFi)</h3>
+              <p class="sub-text" style="margin: 2px 0 0;">Instant GPS tracking — highlights immediately in red when an online employee's location changes</p>
+            </div>
+            <button id="refreshLiveLocBtn" class="btn-outline-sm" type="button">
+              <i class="fa-solid fa-rotate"></i> Refresh Live
+            </button>
+          </div>
+          <div id="adminLiveLocationsGrid" class="live-loc-grid"></div>
         </div>
 
         <!-- Guard Quick Gate Banner (shown for Guard role on Overview) -->
@@ -336,7 +364,7 @@
             </div>
             <div class="checkin-cta-group">
               <button id="selfCheckInOfflineBtn" class="btn-success-lg" type="button">
-                <i class="fa-solid fa-wifi"></i> Offline Check-In
+                <i class="fa-solid fa-wifi"></i> Mark Present (Company Wi-Fi)
               </button>
               <button id="selfCheckInOnlineBtn" class="btn-primary" type="button" style="padding: 13px 20px; font-size: 14px;">
                 <i class="fa-solid fa-location-dot"></i> Online Check-In (GPS)
@@ -345,6 +373,15 @@
                 <i class="fa-solid fa-right-from-bracket"></i> Check Out
               </button>
             </div>
+          </div>
+          <div id="selfLiveLocationCard" class="live-loc-banner hidden">
+            <div>
+              <strong id="selfLiveLocTitle"><i class="fa-solid fa-location-crosshairs"></i> Live Location Sharing</strong>
+              <p id="selfLiveLocText" class="muted-sm" style="margin: 4px 0 0;">Waiting for GPS...</p>
+            </div>
+            <button id="selfShareLocationBtn" class="btn-outline-sm" type="button">
+              <i class="fa-solid fa-location-arrow"></i> Share My Location Now
+            </button>
           </div>
         </div>
 
@@ -656,8 +693,39 @@
             <h3><i class="fa-solid fa-file-circle-plus"></i> HR / Admin Penalty Management &amp; WhatsApp Policy</h3>
             <span class="badge badge-blue" id="companyWaBadge"><i class="fa-brands fa-whatsapp"></i> Company WA: 9104630598</span>
           </div>
-          <p class="sub-text" style="margin-top: 0;">1st Violation: Auto-Waived (Maaf) &bull; 2nd Violation: WhatsApp Warning &bull; 3rd+ Violation / 3x Late: Pay Penalty WhatsApp Notice</p>
-          <form id="manualPenaltyForm" class="member-form" style="margin-top: 10px;">
+          <p class="sub-text" style="margin-top: 0;">1st Violation: Warning 1/2 (Waived) &bull; 2nd Violation: Final Warning 2/2 (WA) &bull; 3rd+ Violation: Pay Penalty WhatsApp Notice</p>
+
+          <!-- Quick Select Employee Name -> WhatsApp Warning / Penalty Sender -->
+          <div class="quick-wa-box">
+            <div class="card-head-row" style="margin-bottom: 10px;">
+              <strong><i class="fa-brands fa-whatsapp" style="color: #22c55e;"></i> Select Employee Name &rarr; Send Warning / Penalty WhatsApp</strong>
+              <span id="waStrikePreviewBadge" class="badge badge-muted">Select an employee to view strike level</span>
+            </div>
+            <div class="member-form">
+              <select id="waEmpSelect">
+                <option value="">-- Select Employee Name --</option>
+              </select>
+              <select id="waCategorySelect">
+                <option value="late">Late Coming</option>
+                <option value="helmet">Helmet Violation</option>
+                <option value="seatbelt">Seat Belt Violation</option>
+                <option value="other">Other Policy Violation</option>
+              </select>
+              <input type="number" id="waAmountInput" placeholder="Penalty Amount (₹)" min="0" />
+              <input type="text" id="waReasonInput" placeholder="Reason (optional)" />
+              <button type="button" id="sendAutoStrikeWaBtn" class="btn-wa-sm" style="padding: 10px 14px; font-size: 13px;">
+                <i class="fa-brands fa-whatsapp"></i> Send Warning / Auto-Strike
+              </button>
+              <button type="button" id="sendDirectPenaltyWaBtn" class="btn-danger-sm" style="padding: 10px 14px; font-size: 13px;">
+                <i class="fa-solid fa-gavel"></i> Send Penalty WA Now
+              </button>
+            </div>
+          </div>
+
+          <form id="manualPenaltyForm" class="member-form" style="margin-top: 14px;">
+            <select id="mpEmpSelect">
+              <option value="">-- Or Pick Employee Name --</option>
+            </select>
             <input type="text" id="mpEmpCode" placeholder="Employee ID" required />
             <select id="mpCategory">
               <option value="late">Late Coming</option>
@@ -723,6 +791,11 @@
             <input type="text" id="memDesig" placeholder="Designation (e.g. Analyst)" />
             <input type="text" id="memPhone" placeholder="Phone (+91...)" />
             <input type="email" id="memEmail" placeholder="Email Address" />
+            <select id="memWorkMode" title="Attendance Mode">
+              <option value="both">Mode: Both (Wi-Fi + Online GPS)</option>
+              <option value="office">Mode: Office Only (Company Wi-Fi)</option>
+              <option value="online">Mode: Online Only (GPS Location)</option>
+            </select>
             <label class="checkbox-pill">
               <input type="checkbox" id="memCreateLogin" checked />
               <span>Create Employee Login Account</span>
@@ -894,10 +967,16 @@
               </div>
               <div class="form-group">
                 <label>Server Network Verification</label>
-                <label class="checkbox-pill" style="margin-top: 4px;">
-                  <input type="checkbox" id="setEnforceNet" />
-                  <span>Enforce Office IP/Subnet for Check-In</span>
-                </label>
+                <div style="display: grid; gap: 6px; margin-top: 4px;">
+                  <label class="checkbox-pill">
+                    <input type="checkbox" id="setEnforceNet" />
+                    <span>Enforce Office IP/Subnet for Offline Check-In</span>
+                  </label>
+                  <label class="checkbox-pill">
+                    <input type="checkbox" id="setStrictWifiOnly" />
+                    <span>Company Wi-Fi Only Mode (Block Present outside Wi-Fi &amp; auto-share GPS)</span>
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -1035,6 +1114,30 @@
       </section>
 
     </main>
+
+    <!-- MOBILE BOTTOM NAVIGATION BAR -->
+    <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="Mobile Navigation">
+      <button type="button" class="mbn-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,hr,employee,guard">
+        <i class="fa-solid fa-gauge-high"></i>
+        <span>Home</span>
+      </button>
+      <button type="button" class="mbn-btn" data-tab="markTab" data-roles="super_admin,admin,hr,employee">
+        <i class="fa-solid fa-calendar-check"></i>
+        <span>Attend</span>
+      </button>
+      <button type="button" class="mbn-btn" data-tab="safetyTab" data-roles="super_admin,admin,hr,guard,employee">
+        <i class="fa-solid fa-helmet-safety"></i>
+        <span>Safety</span>
+      </button>
+      <button type="button" class="mbn-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,hr,employee">
+        <i class="fa-solid fa-gavel"></i>
+        <span>Penalties</span>
+      </button>
+      <button type="button" class="mbn-btn" id="mobileMoreBtn" data-roles="super_admin,admin,hr,employee,guard">
+        <i class="fa-solid fa-bars"></i>
+        <span>More</span>
+      </button>
+    </nav>
   </div>
 
   <!-- ================= NOTIFICATION DRAWER ================= -->

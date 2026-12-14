@@ -1,4 +1,4 @@
-const CACHE_NAME = 'attendx-pro-v2';
+const CACHE_NAME = 'attendx-pro-v5';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

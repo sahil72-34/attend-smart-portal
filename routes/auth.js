@@ -141,6 +141,7 @@ router.get('/me', authenticate, async (req, res) => {
         timezone: settings.timezone,
         office_wifi_label: settings.office_wifi_label,
         enforce_office_network: Boolean(Number(settings.enforce_office_network)),
+        strict_wifi_only: Boolean(Number(settings.strict_wifi_only ?? 0)),
         currency_symbol: settings.currency_symbol
       } : null
     });

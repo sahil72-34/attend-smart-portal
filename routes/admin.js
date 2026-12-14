@@ -27,6 +27,7 @@ router.get('/settings', authenticate, async (req, res) => {
         ...settings,
         authorized_ips_list: parsedIps,
         enforce_office_network: Boolean(Number(settings.enforce_office_network)),
+        strict_wifi_only: Boolean(Number(settings.strict_wifi_only ?? 0)),
         email_enabled: Boolean(Number(settings.email_enabled)),
         whatsapp_enabled: Boolean(Number(settings.whatsapp_enabled)),
         auto_waive_first_penalty: Boolean(Number(settings.auto_waive_first_penalty ?? 1)),
@@ -55,6 +56,9 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin', 'hr'),
     const enforceNet = req.body.enforce_office_network !== undefined
       ? (req.body.enforce_office_network ? 1 : 0)
       : current.enforce_office_network;
+    const strictWifiOnly = req.body.strict_wifi_only !== undefined
+      ? (req.body.strict_wifi_only ? 1 : 0)
+      : (current.strict_wifi_only ?? 0);
 
     let ipsList = [];
     if (Array.isArray(req.body.authorized_ips_list)) {
@@ -103,7 +107,7 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin', 'hr'),
     await run(
       `UPDATE office_settings SET
         company_name = ?, office_start_time = ?, office_end_time = ?, grace_period_minutes = ?,
-        timezone = ?, office_wifi_label = ?, authorized_ips = ?, enforce_office_network = ?,
+        timezone = ?, office_wifi_label = ?, authorized_ips = ?, enforce_office_network = ?, strict_wifi_only = ?,
         currency_symbol = ?, late_penalty_amount = ?, helmet_penalty_amount = ?, seatbelt_penalty_amount = ?,
         repeat_violation_threshold = ?, email_enabled = ?, whatsapp_enabled = ?, webhook_url = ?,
         company_whatsapp_number = ?, auto_waive_first_penalty = ?, whatsapp_on_second_penalty = ?,
@@ -112,7 +116,7 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin', 'hr'),
        WHERE id = 1`,
       [
         companyName, officeStart, officeEnd, graceMin, timezone, wifiLabel,
-        JSON.stringify(ipsList), enforceNet, currencySymbol, latePen, helmetPen, seatbeltPen,
+        JSON.stringify(ipsList), enforceNet, strictWifiOnly, currencySymbol, latePen, helmetPen, seatbeltPen,
         repeatThreshold, emailEnabled, whatsappEnabled, webhookUrl,
         companyWaNumber, autoWaiveFirst, waOnSecond, waOnThird,
         autoMarkAbsent, autoMarkAbsentAfter, autoCheckout, autoCheckoutTime, workingDays, nowIso
@@ -133,6 +137,7 @@ router.put('/settings', authenticate, requireRole('admin', 'super_admin', 'hr'),
         ...updated,
         authorized_ips_list: ipsList,
         enforce_office_network: Boolean(Number(updated.enforce_office_network)),
+        strict_wifi_only: Boolean(Number(updated.strict_wifi_only ?? 0)),
         email_enabled: Boolean(Number(updated.email_enabled)),
         whatsapp_enabled: Boolean(Number(updated.whatsapp_enabled)),
         auto_waive_first_penalty: Boolean(Number(updated.auto_waive_first_penalty)),

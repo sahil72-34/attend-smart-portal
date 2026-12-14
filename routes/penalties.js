@@ -1,7 +1,7 @@
 const express = require('express');
 const { get, all, run } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
-const { createNotification, normalizePhoneForWhatsApp } = require('../services/notifier');
+const { createNotification, buildWhatsAppLink } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
 const { getPartsInTimezone } = require('../utils/time');
@@ -46,15 +46,11 @@ router.get('/', authenticate, async (req, res) => {
 
     const companyWa = settings?.company_whatsapp_number || '9104630598';
     const enriched = rows.map((r) => {
-      const targetPhone = normalizePhoneForWhatsApp(r.employee_phone || '');
       const text = r.whatsapp_message ||
         `[${settings?.company_name || 'AttendX'} | Company WhatsApp: ${companyWa}] Hello ${r.employee_name || r.employee_code}, ${r.category.toUpperCase()} notice on ${r.violation_date}: ${r.reason}`;
-      const waLink = targetPhone
-        ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(text)}`
-        : `https://wa.me/91${companyWa.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
       return {
         ...r,
-        whatsapp_link: waLink
+        whatsapp_link: buildWhatsAppLink(r.employee_phone, companyWa, text)
       };
     });
 
@@ -232,15 +228,113 @@ router.post('/:id/whatsapp-send', authenticate, requireRole('admin', 'super_admi
       details: `Dispatched WhatsApp notice from ${companyWa} to ${penalty.employee_code}`
     });
 
-    const targetPhone = normalizePhoneForWhatsApp(penalty.employee_phone || '');
-    const waLink = targetPhone
-      ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/91${companyWa.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`;
+    const waLink = buildWhatsAppLink(penalty.employee_phone, companyWa, msg);
 
     res.json({ ok: true, whatsapp_link: waLink, message: msg });
   } catch (err) {
     console.error('[WhatsApp Send Error]', err);
     res.status(500).json({ error: 'Failed to trigger WhatsApp message.' });
+  }
+});
+
+router.get('/employee-strikes/:empCode', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+  try {
+    const empCode = String(req.params.empCode || '').trim();
+    const emp = await get('SELECT emp_code, name, department, phone FROM employees WHERE emp_code = ?', [empCode]);
+    if (!emp) return res.status(404).json({ error: 'Employee not found.' });
+
+    const [rows, settings] = await Promise.all([
+      all('SELECT category, COUNT(*) AS cnt FROM penalties WHERE employee_code = ? GROUP BY category', [empCode]),
+      get('SELECT late_penalty_amount, helmet_penalty_amount, seatbelt_penalty_amount, currency_symbol, company_whatsapp_number FROM office_settings WHERE id = 1')
+    ]);
+
+    const counts = { late: 0, helmet: 0, seatbelt: 0, other: 0 };
+    for (const r of rows) {
+      if (counts[r.category] !== undefined) counts[r.category] = Number(r.cnt || 0);
+      else counts.other += Number(r.cnt || 0);
+    }
+    const total = counts.late + counts.helmet + counts.seatbelt + counts.other;
+    res.json({
+      employee: emp,
+      counts,
+      total,
+      defaults: {
+        late: Number(settings?.late_penalty_amount || 200),
+        helmet: Number(settings?.helmet_penalty_amount || 500),
+        seatbelt: Number(settings?.seatbelt_penalty_amount || 500),
+        other: 200
+      },
+      currency: settings?.currency_symbol || '₹',
+      company_whatsapp_number: settings?.company_whatsapp_number || '9104630598'
+    });
+  } catch (err) {
+    console.error('[Employee Strikes Error]', err);
+    res.status(500).json({ error: 'Failed to fetch employee strike history.' });
+  }
+});
+
+router.post('/quick-whatsapp', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+  try {
+    const empCode = String(req.body.employee_code || '').trim();
+    const category = ['late', 'helmet', 'seatbelt', 'other'].includes(req.body.category)
+      ? req.body.category
+      : 'late';
+    const forcePenalty = req.body.mode === 'force_penalty';
+    const settings = await get('SELECT * FROM office_settings WHERE id = 1');
+    const violationDate = String(req.body.violation_date || getPartsInTimezone(new Date(), settings?.timezone).dateStr);
+
+    if (!empCode) {
+      return res.status(400).json({ error: 'Please select an employee first.' });
+    }
+    const emp = await get('SELECT * FROM employees WHERE emp_code = ? AND is_active = 1', [empCode]);
+    if (!emp) return res.status(404).json({ error: 'Active employee not found.' });
+
+    const defaultAmt = category === 'late'
+      ? Number(settings?.late_penalty_amount || 200)
+      : category === 'helmet'
+        ? Number(settings?.helmet_penalty_amount || 500)
+        : category === 'seatbelt'
+          ? Number(settings?.seatbelt_penalty_amount || 500)
+          : 200;
+    const amount = req.body.amount !== undefined && req.body.amount !== '' && Number(req.body.amount) >= 0
+      ? Number(req.body.amount)
+      : defaultAmt;
+    const reason = String(req.body.reason || '').trim() || `HR/Admin ${category.toUpperCase()} notice on ${violationDate}`;
+
+    const penalty = await recordTieredPenaltyAndNotify({
+      employee: emp,
+      category,
+      referenceType: 'quick_whatsapp',
+      referenceId: null,
+      violationDate,
+      baseAmount: amount,
+      reason,
+      settings,
+      forcePenalty
+    });
+
+    const companyWa = settings?.company_whatsapp_number || '9104630598';
+    const waLink = buildWhatsAppLink(emp.phone, companyWa, penalty.whatsapp_message);
+
+    await logAudit({
+      req,
+      action: 'PENALTY_QUICK_WHATSAPP',
+      entityType: 'penalty',
+      entityId: penalty.id,
+      details: `${emp.name} (${empCode}) ${category} tier=${penalty.tier_action} force=${forcePenalty}`
+    });
+
+    res.status(201).json({
+      ok: true,
+      penalty,
+      whatsapp_link: waLink,
+      message: penalty.whatsapp_message,
+      tier_action: penalty.tier_action,
+      repeat_count: penalty.repeat_count
+    });
+  } catch (err) {
+    console.error('[Quick WhatsApp Error]', err);
+    res.status(500).json({ error: 'Failed to send WhatsApp notice.' });
   }
 });
 

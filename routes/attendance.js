@@ -251,6 +251,36 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
 
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
     const netCheck = verifyOfficeNetwork(req, settings);
+    const strictWifiOnly = Boolean(Number(settings?.strict_wifi_only ?? 0));
+    const empWorkMode = emp.work_mode || 'both';
+
+    if ((strictWifiOnly || empWorkMode === 'office') && mode === 'online' && !netCheck.isAuthorizedNetwork) {
+      await logAudit({
+        req,
+        action: 'CHECKIN_BLOCKED_STRICT_WIFI',
+        entityType: 'attendance',
+        entityId: employeeCode,
+        details: `Blocked remote online check-in (strict=${strictWifiOnly}, workMode=${empWorkMode}) from IP ${netCheck.clientIp}`
+      });
+      return res.status(403).json({
+        error: `Company Wi-Fi required! Connect to ${netCheck.networkName} (${netCheck.clientIp} is not authorized) to mark Present.`,
+        network: netCheck
+      });
+    }
+
+    if (strictWifiOnly && !netCheck.isAuthorizedNetwork) {
+      await logAudit({
+        req,
+        action: 'CHECKIN_BLOCKED_STRICT_WIFI',
+        entityType: 'attendance',
+        entityId: employeeCode,
+        details: `Strict Wi-Fi Only blocked IP ${netCheck.clientIp}`
+      });
+      return res.status(403).json({
+        error: `Company Wi-Fi required! Connect to ${netCheck.networkName} (${netCheck.clientIp} is not authorized) to mark Present.`,
+        network: netCheck
+      });
+    }
 
     if (mode === 'offline' && !netCheck.allowed) {
       await logAudit({
@@ -374,6 +404,26 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
         ]
       );
       attendanceId = ins.id;
+    }
+
+    // Update live coordinates on employee record when GPS coordinates are provided
+    if (isValidCoordinates(lat, lng)) {
+      await run(
+        `UPDATE employees
+         SET live_lat = ?, live_lng = ?, live_accuracy = ?, live_location_label = ?,
+             live_location_is_different = ?, live_location_distance_m = ?, live_updated_at = ?
+         WHERE emp_code = ?`,
+        [
+          lat,
+          lng,
+          Number.isFinite(accuracy) ? accuracy : null,
+          locationLabel || (mode === 'online' ? 'Online Check-In' : 'Office Check-In'),
+          locationIsDifferent,
+          locationDistanceM,
+          nowIso,
+          employeeCode
+        ]
+      );
     }
 
     // Location difference alert for Admin / HR
@@ -660,6 +710,159 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
   }
 });
 
+router.post('/location-ping', authenticate, requireRole('employee', 'admin', 'super_admin', 'hr'), async (req, res) => {
+  try {
+    const employeeCode = req.user.role === 'employee'
+      ? req.user.employee_code
+      : String(req.body.employee_code || req.user.employee_code || '').trim();
+
+    if (!employeeCode) {
+      return res.status(400).json({ error: 'Employee profile is not linked to this account.' });
+    }
+
+    const lat = Number(req.body.latitude);
+    const lng = Number(req.body.longitude);
+    const accuracy = req.body.accuracy !== undefined && req.body.accuracy !== null ? Number(req.body.accuracy) : null;
+    const source = String(req.body.source || 'live').trim();
+
+    if (!isValidCoordinates(lat, lng)) {
+      return res.status(400).json({ error: 'Valid GPS latitude and longitude are required.' });
+    }
+
+    const [emp, settings] = await Promise.all([
+      get('SELECT * FROM employees WHERE emp_code = ? AND is_active = 1', [employeeCode]),
+      get('SELECT * FROM office_settings WHERE id = 1')
+    ]);
+    if (!emp) {
+      return res.status(404).json({ error: 'Active employee record not found.' });
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const nowParts = getPartsInTimezone(now, settings?.timezone || 'Asia/Kolkata');
+    const netCheck = verifyOfficeNetwork(req, settings || {});
+    const todayRec = await get(
+      'SELECT * FROM attendance WHERE employee_code = ? AND date = ?',
+      [employeeCode, nowParts.dateStr]
+    );
+
+    const prevLat = emp.live_lat !== null && emp.live_lat !== undefined ? Number(emp.live_lat) : null;
+    const prevLng = emp.live_lng !== null && emp.live_lng !== undefined ? Number(emp.live_lng) : null;
+    const movedMeters = isValidCoordinates(prevLat, prevLng)
+      ? calculateDistanceMeters(prevLat, prevLng, lat, lng)
+      : 0;
+
+    let locationIsDifferent = 0;
+    let locationDistanceM = null;
+    const radius = Number(emp.usual_radius_meters || 500);
+
+    if (emp.usual_lat !== null && emp.usual_lng !== null) {
+      locationDistanceM = calculateDistanceMeters(Number(emp.usual_lat), Number(emp.usual_lng), lat, lng);
+      locationIsDifferent = locationDistanceM > radius ? 1 : 0;
+    } else if (todayRec && todayRec.attendance_mode === 'online' && isValidCoordinates(Number(todayRec.location_lat), Number(todayRec.location_lng))) {
+      locationDistanceM = calculateDistanceMeters(Number(todayRec.location_lat), Number(todayRec.location_lng), lat, lng);
+      locationIsDifferent = locationDistanceM > radius ? 1 : 0;
+    }
+
+    const locationLabel = source === 'off_wifi_attempt'
+      ? `Tried Present Off-WiFi (${netCheck.clientIp})`
+      : source === 'off_wifi'
+        ? `Off-WiFi Live (${netCheck.clientIp})`
+        : (todayRec?.attendance_mode === 'online' ? 'Online Live GPS' : 'Live GPS');
+
+    const wasDifferent = Number(emp.live_location_is_different) === 1;
+    const isOffWifiAttempt = source === 'off_wifi_attempt';
+    const effectiveDifferent = (locationIsDifferent === 1 || isOffWifiAttempt) ? 1 : 0;
+    const changedSignificantly = (locationIsDifferent === 1 && (!wasDifferent || movedMeters > 150)) || movedMeters > 250;
+
+    await run(
+      `UPDATE employees
+       SET live_lat = ?, live_lng = ?, live_accuracy = ?, live_location_label = ?,
+           live_location_is_different = ?, live_location_distance_m = ?, live_updated_at = ?
+       WHERE emp_code = ?`,
+      [
+        lat,
+        lng,
+        Number.isFinite(accuracy) ? accuracy : null,
+        locationLabel,
+        effectiveDifferent,
+        locationDistanceM,
+        nowIso,
+        employeeCode
+      ]
+    );
+
+    if (todayRec && todayRec.attendance_mode === 'online') {
+      await run(
+        `UPDATE attendance
+         SET location_lat = ?, location_lng = ?, location_accuracy = ?,
+             location_is_different = ?, location_distance_m = ?, updated_at = ?
+         WHERE id = ?`,
+        [
+          lat,
+          lng,
+          Number.isFinite(accuracy) ? accuracy : null,
+          locationIsDifferent,
+          locationDistanceM,
+          nowIso,
+          todayRec.id
+        ]
+      );
+    }
+
+    if (isOffWifiAttempt) {
+      await createNotification({
+        targetRole: 'hr',
+        employeeCode,
+        type: 'off_wifi_location_shared',
+        title: `Off-WiFi Present Blocked: ${emp.name} (${employeeCode})`,
+        message: `${emp.name} (${employeeCode}) tried marking Present outside company Wi-Fi (${netCheck.clientIp}) at ${nowParts.hhmm}. Current GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}.`,
+        severity: 'danger'
+      });
+    } else if (changedSignificantly) {
+      const distLabel = locationDistanceM !== null
+        ? `${formatDistance(locationDistanceM)} from regular location`
+        : `${formatDistance(movedMeters)} moved`;
+      await createNotification({
+        targetRole: 'hr',
+        employeeCode,
+        type: 'live_location_changed',
+        title: `Location Changed: ${emp.name} (${employeeCode})`,
+        message: `${emp.name} (${employeeCode}) live location updated (${distLabel}) at ${nowParts.hhmm} — ${lat.toFixed(5)}, ${lng.toFixed(5)}.`,
+        severity: 'danger'
+      });
+    } else if (source === 'off_wifi' && prevLat === null) {
+      await createNotification({
+        targetRole: 'hr',
+        employeeCode,
+        type: 'off_wifi_location_shared',
+        title: `Off-WiFi Location Shared: ${emp.name} (${employeeCode})`,
+        message: `${emp.name} is outside company Wi-Fi (${netCheck.clientIp}) and shared live location at ${nowParts.hhmm}.`,
+        severity: 'warning'
+      });
+    }
+
+    res.json({
+      ok: true,
+      location_changed: changedSignificantly,
+      live_location: {
+        employee_code: employeeCode,
+        latitude: lat,
+        longitude: lng,
+        accuracy,
+        location_label: locationLabel,
+        location_is_different: locationIsDifferent,
+        location_distance_m: locationDistanceM,
+        moved_meters: Math.round(movedMeters),
+        updated_at: nowIso
+      }
+    });
+  } catch (err) {
+    console.error('[Location Ping Error]', err);
+    res.status(500).json({ error: 'Failed to update live location.' });
+  }
+});
+
 router.post('/set-regular-location', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
   try {
     const empCode = String(req.body.employee_code || '').trim();
@@ -673,7 +876,10 @@ router.post('/set-regular-location', authenticate, requireRole('admin', 'super_a
     }
 
     await run(
-      `UPDATE employees SET usual_lat = ?, usual_lng = ?, usual_location_label = ? WHERE emp_code = ?`,
+      `UPDATE employees
+       SET usual_lat = ?, usual_lng = ?, usual_location_label = ?,
+           live_location_is_different = 0, live_location_distance_m = 0
+       WHERE emp_code = ?`,
       [lat, lng, label, empCode]
     );
 

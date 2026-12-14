@@ -102,9 +102,12 @@ function verifyOfficeNetwork(req, settings) {
   const matchedRule = allowedRules.find((rule) => ipMatchesRule(clientIp, rule)) || null;
   const isAuthorizedNetwork = Boolean(matchedRule);
 
+  const strictWifiOnly = Boolean(Number(settings.strict_wifi_only ?? 0));
+
   return {
     clientIp,
     enforce,
+    strictWifiOnly,
     isAuthorizedNetwork,
     matchedRule,
     allowed: !enforce || isAuthorizedNetwork,

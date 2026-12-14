@@ -102,17 +102,23 @@ if ('serviceWorker' in navigator) {
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   state.deferredInstallPrompt = e;
-  document.getElementById('installPwaBtn')?.classList.remove('hidden');
-  document.getElementById('installPwaBtnLogin')?.classList.remove('hidden');
 });
 
 async function promptInstallPwa() {
-  if (!state.deferredInstallPrompt) return;
-  state.deferredInstallPrompt.prompt();
-  await state.deferredInstallPrompt.userChoice;
-  state.deferredInstallPrompt = null;
-  document.getElementById('installPwaBtn')?.classList.add('hidden');
-  document.getElementById('installPwaBtnLogin')?.classList.add('hidden');
+  if (state.deferredInstallPrompt) {
+    state.deferredInstallPrompt.prompt();
+    await state.deferredInstallPrompt.userChoice;
+    state.deferredInstallPrompt = null;
+    return;
+  }
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  openModal('Download & Install AttendX App', `
+    <p class="sub-text" style="margin:0;">Install <strong>AttendX Pro</strong> on your phone or desktop for 1-tap attendance check-in:</p>
+    ${isIos
+      ? `<div class="feed-item"><div><strong>iPhone / iPad (Safari)</strong><p>1. Tap the <strong>Share</strong> icon (<i class="fa-solid fa-arrow-up-from-bracket"></i>) at the bottom.<br>2. Scroll down and tap <strong>Add to Home Screen</strong>.</p></div></div>`
+      : `<div class="feed-item"><div><strong>Android (Chrome / Edge)</strong><p>1. Tap the <strong>3-dot menu (&vellip;)</strong> in the top-right.<br>2. Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p></div></div>`}
+    <div class="feed-item"><div><strong>Desktop (Chrome / Edge)</strong><p>Click the <strong>Install</strong> icon on the right side of the browser address bar.</p></div></div>
+  `);
 }
 document.getElementById('installPwaBtn').addEventListener('click', promptInstallPwa);
 document.getElementById('installPwaBtnLogin').addEventListener('click', promptInstallPwa);
@@ -175,6 +181,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 
 function handleForceLogout() {
   state.user = null;
+  if (typeof stopLiveLocationWatcher === 'function') stopLiveLocationWatcher();
   if (state.eventSource) {
     state.eventSource.close();
     state.eventSource = null;
@@ -227,8 +234,8 @@ function configureRoleUI() {
   document.getElementById('sidebarUserRole').textContent = u.role_label || u.role;
   document.getElementById('sidebarAvatar').textContent = (u.full_name || 'U')[0].toUpperCase();
 
-  // Filter nav items by role
-  document.querySelectorAll('#sidebarNav .nav-btn').forEach((btn) => {
+  // Filter nav items by role (desktop sidebar + mobile bottom bar)
+  document.querySelectorAll('#sidebarNav .nav-btn, #mobileBottomNav .mbn-btn').forEach((btn) => {
     const roles = (btn.dataset.roles || '').split(',');
     btn.classList.toggle('hidden', !roles.includes(u.role));
   });
@@ -239,6 +246,7 @@ function configureRoleUI() {
   const isGuard = u.role === 'guard';
 
   document.getElementById('employeeQuickCard').classList.toggle('hidden', !isEmployee);
+  document.getElementById('adminLiveLocationsCard').classList.toggle('hidden', !isManager);
   document.getElementById('guardQuickCard').classList.toggle('hidden', !isGuard);
 
   document.getElementById('adminAttendanceStats').classList.toggle('hidden', !isManager);
@@ -270,6 +278,7 @@ function updateNetworkPill() {
 function switchTab(tabId) {
   state.activeTab = tabId;
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('#mobileBottomNav .mbn-btn[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabId));
   document.querySelectorAll('.tab-section').forEach((s) => s.classList.toggle('active', s.id === tabId));
 
   const meta = TAB_META[tabId] || { title: 'AttendX Pro', sub: '' };
@@ -283,8 +292,12 @@ function switchTab(tabId) {
   loadActiveTabData();
 }
 
-document.querySelectorAll('#sidebarNav .nav-btn').forEach((btn) => {
+document.querySelectorAll('#sidebarNav .nav-btn, #mobileBottomNav .mbn-btn[data-tab]').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+document.getElementById('mobileMoreBtn')?.addEventListener('click', () => {
+  document.getElementById('sidebar').classList.add('open');
+  document.getElementById('sidebarBackdrop').classList.add('open');
 });
 
 document.getElementById('openSidebarBtn').addEventListener('click', () => {
@@ -345,6 +358,7 @@ async function loadDashboard() {
       <div class="stat-card amber"><div class="stat-icon"><i class="fa-solid fa-clock"></i></div><div><span>Late Today</span><h3>${k.lateToday}</h3></div></div>
       <div class="stat-card red"><div class="stat-icon"><i class="fa-solid fa-triangle-exclamation"></i></div><div><span>Safety Violations</span><h3>${sk.totalViolations}</h3></div></div>
     `;
+    renderAdminLiveLocations();
   } else if (role === 'employee') {
     const k = attSummary.kpis;
     const sk = safeDash.kpis;
@@ -355,6 +369,7 @@ async function loadDashboard() {
       <div class="stat-card red"><div class="stat-icon"><i class="fa-solid fa-helmet-safety"></i></div><div><span>My Safety Violations</span><h3>${sk.totalViolations}</h3></div></div>
     `;
     renderEmployeeQuickCard(attSummary.todayRecord);
+    syncEmployeeLiveLocationMode(attSummary.todayRecord);
   } else if (role === 'guard') {
     const sk = safeDash.kpis;
     kpiWrap.innerHTML = `
@@ -369,11 +384,95 @@ async function loadDashboard() {
   renderRecentDashboardFeed();
 }
 
+function renderAdminLiveLocations() {
+  const grid = document.getElementById('adminLiveLocationsGrid');
+  if (!grid) return;
+  const reg = state.attendanceData?.register || [];
+  const tracked = reg.filter((m) => {
+    const rec = m.todayRecord || {};
+    return rec.attendance_mode === 'online' || (m.live_lat !== null && m.live_lat !== undefined);
+  });
+
+  if (!tracked.length) {
+    grid.innerHTML = `<p class="muted-sm">No Online GPS check-ins or off-WiFi live location pings yet today.</p>`;
+    return;
+  }
+
+  // Put location-changed employees first so Admin sees alerts immediately
+  tracked.sort((a, b) => {
+    const ad = Number(a.todayRecord?.location_is_different || a.live_location_is_different || 0);
+    const bd = Number(b.todayRecord?.location_is_different || b.live_location_is_different || 0);
+    return bd - ad;
+  });
+
+  grid.innerHTML = tracked.map((m) => {
+    const rec = m.todayRecord || {};
+    const lat = Number(rec.location_lat ?? m.live_lat);
+    const lng = Number(rec.location_lng ?? m.live_lng);
+    const isDiff = Number(rec.location_is_different || m.live_location_is_different) === 1;
+    const isOnline = rec.attendance_mode === 'online';
+    const updatedText = m.live_updated_at ? m.live_updated_at.slice(11, 19) : (rec.check_in_hhmm || '-');
+    return `
+      <div class="live-loc-item ${isDiff ? 'changed' : ''}">
+        <div class="live-loc-top">
+          <div>
+            <strong>${esc(m.name)} (${esc(m.emp_code)})</strong>
+            <div class="muted-sm">${esc(m.department)} &bull; ${isOnline ? 'Online Check-In' : 'Off-WiFi Live'} &bull; ${esc(updatedText)}</div>
+          </div>
+          <span class="badge ${isDiff ? 'badge-red' : isOnline ? 'badge-purple' : 'badge-amber'}">
+            ${isDiff ? 'Location Changed' : isOnline ? 'Online GPS' : 'Off-WiFi GPS'}
+          </span>
+        </div>
+        <div class="live-loc-actions">
+          <span class="muted-sm">${Number.isFinite(lat) ? `${lat.toFixed(4)}, ${lng.toFixed(4)}` : 'GPS Pending'}</span>
+          <button type="button" class="loc-btn ${isDiff ? 'loc-diff' : ''}" onclick="openLocationModal('${esc(m.emp_code)}')">
+            <i class="fa-solid fa-map-location-dot"></i> View Map
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+document.getElementById('refreshLiveLocBtn')?.addEventListener('click', () => loadDashboard());
+
+function applyCheckInButtonState(inOffBtn, inOnBtn, outBtn, todayRec, noLinkedEmp = false) {
+  if (noLinkedEmp) {
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
+    outBtn.disabled = true;
+    return;
+  }
+  const strictWifiOnly = Boolean(state.network?.strictWifiOnly || state.officeSettings?.strict_wifi_only);
+  const workMode = state.employee?.work_mode || 'both';
+  const hideOnline = strictWifiOnly || workMode === 'office';
+  const hideOffline = workMode === 'online' && !strictWifiOnly;
+
+  inOffBtn.classList.toggle('hidden', hideOffline);
+  inOnBtn.classList.toggle('hidden', hideOnline);
+
+  if (!todayRec || !todayRec.check_in_time) {
+    // Keep Wi-Fi Present clickable so off-WiFi attempts capture & share GPS location while blocking Present
+    inOffBtn.disabled = false;
+    inOnBtn.disabled = hideOnline;
+    outBtn.disabled = true;
+  } else if (!todayRec.check_out_time) {
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
+    outBtn.disabled = false;
+  } else {
+    inOffBtn.disabled = true;
+    inOnBtn.disabled = true;
+    outBtn.disabled = true;
+  }
+}
+
 function renderEmployeeQuickCard(todayRec) {
   document.getElementById('empWelcomeTitle').textContent = `Welcome, ${state.user.full_name} (ID: ${state.user.employee_code || '-'})`;
   const st = state.officeSettings;
+  const onWifi = Boolean(state.network?.isAuthorizedNetwork);
   document.getElementById('empShiftInfo').textContent = st
-    ? `Office Timing: ${st.office_start_time} - ${st.office_end_time} • Grace Period: ${st.grace_period_minutes} mins • Network: ${st.office_wifi_label}`
+    ? `Office Timing: ${st.office_start_time} - ${st.office_end_time} • Grace: ${st.grace_period_minutes}m • Wi-Fi: ${st.office_wifi_label}`
     : '';
 
   const line = document.getElementById('empTodayStatusLine');
@@ -381,11 +480,13 @@ function renderEmployeeQuickCard(todayRec) {
   const inOnBtn = document.getElementById('overviewCheckInOnlineBtn');
   const outBtn = document.getElementById('overviewCheckOutBtn');
 
+  applyCheckInButtonState(inOffBtn, inOnBtn, outBtn, todayRec);
+
   if (!todayRec || !todayRec.check_in_time) {
-    line.innerHTML = `<span class="badge badge-muted">Not Checked In Today</span>`;
-    inOffBtn.disabled = false;
-    inOnBtn.disabled = false;
-    outBtn.disabled = true;
+    const wifiBadge = onWifi
+      ? `<span class="badge badge-green"><i class="fa-solid fa-wifi"></i> Company Wi-Fi Connected</span>`
+      : `<span class="badge badge-amber"><i class="fa-solid fa-triangle-exclamation"></i> Not on Company Wi-Fi (Tap Present to share location)</span>`;
+    line.innerHTML = `<span class="badge badge-muted">Not Checked In Today</span> ${wifiBadge}`;
   } else if (!todayRec.check_out_time) {
     const statusLabel = todayRec.status === 'L' ? `Late (+${todayRec.late_minutes}m)` : 'Present';
     const modeLabel = todayRec.attendance_mode === 'online' ? 'Online GPS' : 'Offline Office';
@@ -393,18 +494,12 @@ function renderEmployeeQuickCard(todayRec) {
       <span class="badge ${todayRec.status === 'L' ? 'badge-amber' : 'badge-green'}">${statusLabel}</span>
       <span class="badge badge-blue">${modeLabel} • In: ${esc(todayRec.check_in_hhmm)}</span>
     `;
-    inOffBtn.disabled = true;
-    inOnBtn.disabled = true;
-    outBtn.disabled = false;
   } else {
     line.innerHTML = `
       <span class="badge badge-green">Shift Complete</span>
       <span class="badge badge-blue">${todayRec.attendance_mode === 'online' ? 'Online' : 'Offline'} • In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
       <span class="badge badge-amber">Worked: ${todayRec.working_hours} hrs</span>
     `;
-    inOffBtn.disabled = true;
-    inOnBtn.disabled = true;
-    outBtn.disabled = true;
   }
 }
 
@@ -554,14 +649,19 @@ async function loadAttendanceTab() {
   updateNetworkPill();
 
   const netExplain = document.getElementById('attNetworkExplain');
-  if (netRes.network.allowed) {
-    netExplain.textContent = `Network Verified (${netRes.network.clientIp}) — Ready for Check-In / Check-Out on ${netRes.network.networkName}.`;
+  const onWifi = Boolean(netRes.network.isAuthorizedNetwork);
+  const strictWifiOnly = Boolean(netRes.network.strictWifiOnly);
+  if (onWifi) {
+    netExplain.textContent = `Company Wi-Fi Verified (${netRes.network.clientIp}) — Ready to mark Present on ${netRes.network.networkName}.`;
+  } else if (strictWifiOnly) {
+    netExplain.textContent = `Not on Company Wi-Fi (${netRes.network.clientIp}) — Connect to ${netRes.network.networkName} to mark Present. Your current GPS location is shared automatically.`;
   } else {
-    netExplain.textContent = `Blocked IP (${netRes.network.clientIp}) — Connect to authorized company Wi-Fi (${netRes.network.networkName}) to mark self attendance.`;
+    netExplain.textContent = `Outside Company Wi-Fi (${netRes.network.clientIp}) — Connect to ${netRes.network.networkName} for Offline Present, or use Online Check-In (Live GPS).`;
   }
 
   if (state.user.role === 'employee') {
     renderSelfAttendanceTags(summary.todayRecord);
+    syncEmployeeLiveLocationMode(summary.todayRecord);
     renderEmployeeHistoryTable(summary.history || []);
   } else {
     document.getElementById('selectedDateLabel').textContent = state.selectedDate;
@@ -579,37 +679,30 @@ function renderSelfAttendanceTags(todayRec, noLinkedEmp = false) {
   const inOffBtn = document.getElementById('selfCheckInOfflineBtn');
   const inOnBtn = document.getElementById('selfCheckInOnlineBtn');
   const outBtn = document.getElementById('selfCheckOutBtn');
+  const onWifi = Boolean(state.network?.isAuthorizedNetwork);
+
+  applyCheckInButtonState(inOffBtn, inOnBtn, outBtn, todayRec, noLinkedEmp);
 
   if (noLinkedEmp) {
     tags.innerHTML = `<span class="badge badge-muted">Admin / HR register mode active (use table below to manage Offline &amp; Online attendance)</span>`;
-    inOffBtn.disabled = true;
-    inOnBtn.disabled = true;
-    outBtn.disabled = true;
     return;
   }
 
   if (!todayRec || !todayRec.check_in_time) {
-    tags.innerHTML = `<span class="badge badge-muted">Awaiting Check-In Today (Choose Offline or Online)</span>`;
-    inOffBtn.disabled = false;
-    inOnBtn.disabled = false;
-    outBtn.disabled = true;
+    tags.innerHTML = !onWifi
+      ? `<span class="badge badge-amber"><i class="fa-solid fa-wifi"></i> Not on Company Wi-Fi — Present requires Wi-Fi (GPS shared)</span>`
+      : `<span class="badge badge-green"><i class="fa-solid fa-wifi"></i> Company Wi-Fi Connected — Ready to Mark Present</span>`;
   } else if (!todayRec.check_out_time) {
     tags.innerHTML = `
       <span class="badge ${todayRec.status === 'L' ? 'badge-amber' : 'badge-green'}">${todayRec.status === 'L' ? 'Late' : 'Present'}</span>
       <span class="badge badge-blue">${todayRec.attendance_mode === 'online' ? 'Online GPS' : 'Offline Office'} • In: ${esc(todayRec.check_in_hhmm)}</span>
     `;
-    inOffBtn.disabled = true;
-    inOnBtn.disabled = true;
-    outBtn.disabled = false;
   } else {
     tags.innerHTML = `
       <span class="badge badge-green">Completed</span>
       <span class="badge badge-blue">${todayRec.attendance_mode === 'online' ? 'Online' : 'Offline'} • In: ${esc(todayRec.check_in_hhmm)} • Out: ${esc(todayRec.check_out_hhmm)}</span>
       <span class="badge badge-amber">Worked: ${todayRec.working_hours} hrs</span>
     `;
-    inOffBtn.disabled = true;
-    inOnBtn.disabled = true;
-    outBtn.disabled = true;
   }
 }
 
@@ -657,18 +750,34 @@ function updateAttendanceKpisFromRegister() {
 function renderModeAndLocationCell(m) {
   const rec = m.todayRecord || {};
   const mode = rec.attendance_mode || (m.todayStatus ? 'offline' : '');
+  const workTag = m.work_mode === 'online'
+    ? `<span class="badge badge-purple">Online</span>`
+    : m.work_mode === 'office'
+      ? `<span class="badge badge-muted">Wi-Fi</span>`
+      : '';
   const modeBadge = mode === 'online'
     ? `<span class="badge badge-purple"><i class="fa-solid fa-globe"></i> Online</span>`
     : mode === 'offline'
       ? `<span class="badge badge-muted"><i class="fa-solid fa-building"></i> Offline</span>`
-      : `<span class="muted-sm">-</span>`;
+      : (m.live_lat !== null && m.live_lat !== undefined
+        ? `<span class="badge badge-red"><i class="fa-solid fa-triangle-exclamation"></i> Off-WiFi</span>`
+        : (workTag || `<span class="muted-sm">-</span>`));
 
-  if (rec.location_lat !== null && rec.location_lat !== undefined && rec.location_lng !== null && rec.location_lng !== undefined) {
-    const isDiff = Number(rec.location_is_different) === 1;
+  const latVal = rec.location_lat ?? m.live_lat;
+  const lngVal = rec.location_lng ?? m.live_lng;
+  const hasLoc = latVal !== null && latVal !== undefined && lngVal !== null && lngVal !== undefined;
+
+  if (hasLoc) {
+    const isDiff = Number(rec.location_is_different || m.live_location_is_different) === 1;
+    const distVal = rec.location_distance_m ?? m.live_location_distance_m;
+    const distHint = distVal !== null && distVal !== undefined && isDiff
+      ? ` (${distVal >= 1000 ? `${(distVal / 1000).toFixed(1)}km` : `${Math.round(distVal)}m`})`
+      : '';
     const btnCls = isDiff ? 'loc-btn loc-diff' : 'loc-btn';
     const icon = isDiff ? 'fa-solid fa-triangle-exclamation' : 'fa-solid fa-location-dot';
-    const label = isDiff ? 'Location Changed' : 'View Location';
-    return `<div class="status-group">${modeBadge}<button type="button" class="${btnCls}" onclick="openLocationModal('${esc(m.emp_code)}')"><i class="${icon}"></i> ${label}</button></div>`;
+    const label = isDiff ? `RED ALERT${distHint}` : (rec.location_lat ? 'View Location' : 'Off-WiFi Location');
+    const coordsText = `${Number(latVal).toFixed(4)}, ${Number(lngVal).toFixed(4)}`;
+    return `<div class="status-group">${modeBadge}<button type="button" class="${btnCls}" onclick="openLocationModal('${esc(m.emp_code)}')"><i class="${icon}"></i> ${label}</button><span class="muted-sm">${coordsText}</span></div>`;
   }
   return modeBadge;
 }
@@ -692,16 +801,17 @@ function renderAdminAttendanceTable() {
       const rec = m.todayRecord || {};
       const st = m.todayStatus || '';
       const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
+      const hasLocAlert = Number(rec.location_is_different || m.live_location_is_different) === 1;
       return `
-        <tr data-emp-row="${esc(m.emp_code)}">
-          <td><strong>${esc(m.emp_code)}</strong></td>
-          <td>${esc(m.name)}</td>
-          <td>${esc(m.department)}</td>
-          <td class="att-mode-cell">${renderModeAndLocationCell(m)}</td>
-          <td class="att-time-cell">${renderRowTimeBadge(rec)}</td>
-          <td>${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
-          <td>
-            <div class="status-group">
+        <tr data-emp-row="${esc(m.emp_code)}" class="att-mobile-card${hasLocAlert ? ' row-loc-alert' : ''}">
+          <td data-label="ID" class="att-id-cell"><strong>#${esc(m.emp_code)}</strong></td>
+          <td data-label="Employee" class="att-name-cell"><strong>${esc(m.name)}</strong></td>
+          <td data-label="Department" class="att-dept-cell">${esc(m.department)}</td>
+          <td data-label="Mode & Location" class="att-mode-cell">${renderModeAndLocationCell(m)}</td>
+          <td data-label="Time" class="att-time-cell">${renderRowTimeBadge(rec)}</td>
+          <td data-label="Hours" class="att-hours-cell">${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
+          <td data-label="Mark Attendance" class="att-actions-cell">
+            <div class="status-group att-status-grid">
               <button class="st-btn ${st === 'P' ? 'active-P' : ''}" data-st="P" onclick="markStatus('${esc(m.emp_code)}', 'P')" title="Present">P</button>
               <button class="st-btn ${st === 'A' ? 'active-A' : ''}" data-st="A" onclick="markStatus('${esc(m.emp_code)}', 'A')" title="Absent">A</button>
               <button class="st-btn ${st === 'L' ? 'active-L' : ''}" data-st="L" onclick="markStatus('${esc(m.emp_code)}', 'L')" title="Late">L</button>
@@ -710,7 +820,7 @@ function renderAdminAttendanceTable() {
               <button class="st-btn ${st === 'OL' ? 'active-OL' : ''}" data-st="OL" onclick="markStatus('${esc(m.emp_code)}', 'OL')" title="On Leave">Leave</button>
             </div>
           </td>
-          <td><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
+          <td data-label="Overall %" class="att-pct-cell"><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
         </tr>
       `;
     }).join('')
@@ -721,14 +831,14 @@ function renderEmployeeHistoryTable(history) {
   document.getElementById('employeeHistoryBody').innerHTML = history.length
     ? history.map((h) => `
       <tr>
-        <td><strong>${esc(h.date)}</strong></td>
-        <td>${h.attendance_mode === 'online' ? '<span class="badge badge-purple">Online</span>' : '<span class="badge badge-muted">Offline</span>'}</td>
-        <td>${formatStatusBadge(h.status)}</td>
-        <td>${esc(h.check_in_hhmm || h.marked_time || '-')}</td>
-        <td>${esc(h.check_out_hhmm || '-')}</td>
-        <td>${h.working_hours ? `${h.working_hours} hrs` : '-'}</td>
-        <td>${h.late_minutes || 0}</td>
-        <td>${h.location_lat
+        <td data-label="Date"><strong>${esc(h.date)}</strong></td>
+        <td data-label="Mode">${h.attendance_mode === 'online' ? '<span class="badge badge-purple">Online</span>' : '<span class="badge badge-muted">Offline</span>'}</td>
+        <td data-label="Status">${formatStatusBadge(h.status)}</td>
+        <td data-label="Check-In">${esc(h.check_in_hhmm || h.marked_time || '-')}</td>
+        <td data-label="Check-Out">${esc(h.check_out_hhmm || '-')}</td>
+        <td data-label="Hours">${h.working_hours ? `${h.working_hours} hrs` : '-'}</td>
+        <td data-label="Late">${h.late_minutes || 0}</td>
+        <td data-label="Location / Net">${h.location_lat
           ? (Number(h.location_is_different) ? '<span class="badge badge-red">Different Location</span>' : '<span class="badge badge-green">GPS Verified</span>')
           : (Number(h.network_verified) ? '<span class="badge badge-green">Office Wi-Fi</span>' : '<span class="badge badge-muted">Manual</span>')}</td>
       </tr>
@@ -770,11 +880,17 @@ async function performCheckIn(mode = 'offline') {
       payload.accuracy = gps.accuracy;
     }
     const res = await api('/api/attendance/check-in', { method: 'POST', body: payload });
-    const diffMsg = Number(res.record?.location_is_different) === 1 ? ' — Location differs from regular!' : '';
-    showToast(`${mode === 'online' ? 'Online' : 'Offline'} check-in at ${res.record.check_in_hhmm} (${res.record.status === 'L' ? 'Late' : 'On Time'})${diffMsg}`, 3500);
+    const diffMsg = Number(res.record?.location_is_different) === 1 ? ' — RED ALERT: Location differs from saved location!' : '';
+    showToast(`${mode === 'online' ? 'Online' : 'Offline'} check-in at ${res.record.check_in_hhmm} (${res.record.status === 'L' ? 'Late' : 'On Time'})${diffMsg}`, 4000);
     await refreshNotifications();
     await loadActiveTabData();
   } catch (err) {
+    if (mode === 'offline' && /network|wi-fi|ip/i.test(err.message)) {
+      showToast('Company Wi-Fi se connect nahi hai! Present mark nahi hua — aapki current location bhej rahe hain...', 4500);
+      await pingEmployeeLocation('off_wifi_attempt', false);
+      await refreshNotifications();
+      return;
+    }
     showToast(err.message, 4500);
   }
 }
@@ -807,15 +923,145 @@ document.querySelectorAll('#attModeFilterGroup .mode-tab').forEach((btn) => {
   });
 });
 
+let liveGeoWatchId = null;
+let lastLocationPingAt = 0;
+
+function stopLiveLocationWatcher() {
+  if (liveGeoWatchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(liveGeoWatchId);
+    liveGeoWatchId = null;
+  }
+}
+
+function updateEmployeeLocationCardUI({ title, text, lat, lng, isChanged = false }) {
+  const cards = [
+    { card: 'empLiveLocationCard', titleEl: 'empLiveLocTitle', textEl: 'empLiveLocText', linkEl: 'empOpenMapLink' },
+    { card: 'selfLiveLocationCard', titleEl: 'selfLiveLocTitle', textEl: 'selfLiveLocText', linkEl: null }
+  ];
+  for (const c of cards) {
+    const box = document.getElementById(c.card);
+    if (!box) continue;
+    box.classList.remove('hidden');
+    box.classList.toggle('changed', isChanged);
+    const tEl = document.getElementById(c.titleEl);
+    const txtEl = document.getElementById(c.textEl);
+    if (tEl) tEl.innerHTML = `<i class="fa-solid fa-location-crosshairs"></i> ${esc(title)}`;
+    if (txtEl) txtEl.textContent = text;
+    if (c.linkEl) {
+      const link = document.getElementById(c.linkEl);
+      if (link && Number.isFinite(lat) && Number.isFinite(lng)) {
+        link.href = `https://www.google.com/maps?q=${lat},${lng}`;
+        link.classList.remove('hidden');
+      }
+    }
+  }
+}
+
+async function pingEmployeeLocation(source = 'live', showFeedback = false) {
+  try {
+    const gps = await getBrowserGpsPosition();
+    lastLocationPingAt = Date.now();
+    const res = await api('/api/attendance/location-ping', {
+      method: 'POST',
+      body: { latitude: gps.latitude, longitude: gps.longitude, accuracy: gps.accuracy, source }
+    });
+    const ll = res.live_location;
+    const label = source === 'off_wifi'
+      ? 'Not on Company Wi-Fi — Current Location Shared'
+      : 'Online Live GPS Tracking Active';
+    const changedText = res.location_changed ? ' [Location Changed Alert Sent!]' : '';
+    updateEmployeeLocationCardUI({
+      title: label,
+      text: `Lat ${ll.latitude.toFixed(5)}, Lng ${ll.longitude.toFixed(5)} (±${Math.round(ll.accuracy || 0)}m)${changedText}`,
+      lat: ll.latitude,
+      lng: ll.longitude,
+      isChanged: Boolean(res.location_changed || ll.location_is_different)
+    });
+    if (showFeedback) {
+      showToast('Live GPS location shared with Admin!', 2500);
+    }
+  } catch (err) {
+    updateEmployeeLocationCardUI({
+      title: source === 'off_wifi' ? 'Not on Company Wi-Fi — Location Required' : 'Live GPS Tracking',
+      text: err.message
+    });
+    if (showFeedback) showToast(err.message, 4000);
+  }
+}
+
+function startLiveLocationWatcher(source = 'online_live') {
+  if (!navigator.geolocation || liveGeoWatchId !== null) return;
+  liveGeoWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const now = Date.now();
+      if (now - lastLocationPingAt < 20000) return;
+      lastLocationPingAt = now;
+      api('/api/attendance/location-ping', {
+        method: 'POST',
+        body: {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: Math.round(pos.coords.accuracy || 0),
+          source
+        }
+      }).then((res) => {
+        const ll = res.live_location;
+        updateEmployeeLocationCardUI({
+          title: source === 'off_wifi' ? 'Not on Company Wi-Fi — Live Location Active' : 'Online Live GPS Tracking Active',
+          text: `Lat ${ll.latitude.toFixed(5)}, Lng ${ll.longitude.toFixed(5)} (±${Math.round(ll.accuracy || 0)}m)${res.location_changed ? ' [Location Changed!]' : ''}`,
+          lat: ll.latitude,
+          lng: ll.longitude,
+          isChanged: Boolean(res.location_changed || ll.location_is_different)
+        });
+      }).catch(() => {});
+    },
+    () => {},
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+  );
+}
+
+function syncEmployeeLiveLocationMode(todayRec) {
+  if (!state.user || state.user.role !== 'employee') return;
+  const onWifi = Boolean(state.network?.isAuthorizedNetwork);
+  const isOnlineCheckedIn = Boolean(todayRec && todayRec.check_in_time && !todayRec.check_out_time && todayRec.attendance_mode === 'online');
+
+  if (isOnlineCheckedIn) {
+    pingEmployeeLocation('online_live', false);
+    startLiveLocationWatcher('online_live');
+  } else if (!onWifi) {
+    pingEmployeeLocation('off_wifi', false);
+    startLiveLocationWatcher('off_wifi');
+  } else {
+    stopLiveLocationWatcher();
+    document.getElementById('empLiveLocationCard')?.classList.add('hidden');
+    document.getElementById('selfLiveLocationCard')?.classList.add('hidden');
+  }
+}
+
+document.getElementById('empShareLocationBtn')?.addEventListener('click', () => {
+  const source = state.network?.isAuthorizedNetwork ? 'online_live' : 'off_wifi';
+  pingEmployeeLocation(source, true);
+});
+document.getElementById('selfShareLocationBtn')?.addEventListener('click', () => {
+  const source = state.network?.isAuthorizedNetwork ? 'online_live' : 'off_wifi';
+  pingEmployeeLocation(source, true);
+});
+
 window.openLocationModal = function (empCode) {
   const m = (state.attendanceData?.register || []).find((r) => r.emp_code === empCode);
-  if (!m || !m.todayRecord || !m.todayRecord.location_lat) return;
-  const rec = m.todayRecord;
-  const lat = Number(rec.location_lat);
-  const lng = Number(rec.location_lng);
-  const isDiff = Number(rec.location_is_different) === 1;
-  const distText = rec.location_distance_m !== null && rec.location_distance_m !== undefined
-    ? (rec.location_distance_m >= 1000 ? `${(rec.location_distance_m / 1000).toFixed(2)} km` : `${Math.round(rec.location_distance_m)} m`)
+  if (!m) return;
+  const rec = m.todayRecord || {};
+  const latVal = rec.location_lat ?? m.live_lat;
+  const lngVal = rec.location_lng ?? m.live_lng;
+  if (latVal === null || latVal === undefined || lngVal === null || lngVal === undefined) return;
+
+  const lat = Number(latVal);
+  const lng = Number(lngVal);
+  const isDiff = Number(rec.location_is_different || m.live_location_is_different) === 1;
+  const distRaw = rec.location_distance_m ?? m.live_location_distance_m;
+  const accRaw = rec.location_accuracy ?? m.live_accuracy;
+  const distText = distRaw !== null && distRaw !== undefined
+    ? (distRaw >= 1000 ? `${(distRaw / 1000).toFixed(2)} km` : `${Math.round(distRaw)} m`)
     : 'Baseline Set';
 
   const pad = 0.004;
@@ -825,12 +1071,12 @@ window.openLocationModal = function (empCode) {
   openModal(`Live Location — ${m.name} (${m.emp_code})`, `
     <div class="badge ${isDiff ? 'badge-red' : 'badge-green'}" style="width: fit-content; padding: 6px 12px;">
       <i class="fa-solid ${isDiff ? 'fa-triangle-exclamation' : 'fa-circle-check'}"></i>
-      ${isDiff ? `DIFFERENT from Regular Location (${distText} away)` : `Matches Regular Location (${distText})`}
+      ${isDiff ? `LOCATION CHANGED (${distText} from regular)` : `Matches Regular Location (${distText})`}
     </div>
     <p class="muted-sm" style="margin:0;">
-      <strong>Check-In Time:</strong> ${esc(rec.check_in_hhmm || rec.marked_time || '-')} &bull;
+      <strong>Updated:</strong> ${esc(m.live_updated_at ? m.live_updated_at.slice(11, 19) : (rec.check_in_hhmm || rec.marked_time || '-'))} &bull;
       <strong>Coordinates:</strong> ${lat.toFixed(5)}, ${lng.toFixed(5)}
-      ${rec.location_accuracy ? ` (&plusmn;${Math.round(rec.location_accuracy)}m)` : ''}
+      ${accRaw ? ` (&plusmn;${Math.round(accRaw)}m)` : ''}
     </p>
     ${m.usual_lat ? `<p class="muted-sm" style="margin:0;"><strong>Regular Location:</strong> ${Number(m.usual_lat).toFixed(5)}, ${Number(m.usual_lng).toFixed(5)}</p>` : ''}
     <iframe src="${osmUrl}" style="width:100%;height:230px;border:1px solid var(--border);border-radius:12px;" loading="lazy"></iframe>
@@ -870,6 +1116,8 @@ function patchAttendanceRowUI(empCode, status, rec, itemObj) {
   if (timeCell) timeCell.innerHTML = renderRowTimeBadge(rec);
   const modeCell = tr.querySelector('.att-mode-cell');
   if (modeCell && itemObj) modeCell.innerHTML = renderModeAndLocationCell(itemObj);
+  const hasAlert = Number(rec?.location_is_different || itemObj?.live_location_is_different) === 1;
+  tr.classList.toggle('row-loc-alert', hasAlert);
 }
 
 window.markStatus = async function (empCode, status) {
@@ -1029,13 +1277,13 @@ function renderVehiclesTable() {
   document.getElementById('vehiclesTableBody').innerHTML = state.vehicles.length
     ? state.vehicles.map((v) => `
       <tr>
-        <td><strong>${esc(v.vehicle_number)}</strong></td>
-        <td><span class="badge badge-blue">${esc(v.vehicle_type.toUpperCase())}</span></td>
-        <td>${esc(v.model_name || '-')} ${v.color ? `(${esc(v.color)})` : ''}</td>
-        <td>${esc(v.employee_code)}</td>
-        <td>${esc(v.employee_name || '-')}</td>
-        <td>${esc(v.department || '-')}</td>
-        <td>${canDelete ? `<button class="btn-danger-sm" onclick="deleteVehicle(${v.id})"><i class="fa-solid fa-trash"></i></button>` : '-'}</td>
+        <td data-label="Vehicle No"><strong>${esc(v.vehicle_number)}</strong></td>
+        <td data-label="Type"><span class="badge badge-blue">${esc(v.vehicle_type.toUpperCase())}</span></td>
+        <td data-label="Model / Color">${esc(v.model_name || '-')} ${v.color ? `(${esc(v.color)})` : ''}</td>
+        <td data-label="Emp ID">${esc(v.employee_code)}</td>
+        <td data-label="Name">${esc(v.employee_name || '-')}</td>
+        <td data-label="Department">${esc(v.department || '-')}</td>
+        <td data-label="Action">${canDelete ? `<button class="btn-danger-sm" onclick="deleteVehicle(${v.id})"><i class="fa-solid fa-trash"></i></button>` : '-'}</td>
       </tr>
     `).join('')
     : `<tr><td colspan="7" class="muted-sm">No vehicles registered yet.</td></tr>`;
@@ -1045,13 +1293,13 @@ function renderSafetyHistoryTable() {
   document.getElementById('safetyHistoryBody').innerHTML = state.safetyVerifications.length
     ? state.safetyVerifications.map((sv) => `
       <tr>
-        <td>${esc(sv.verification_date)} <span class="muted-sm">${esc(sv.verification_time)}</span></td>
-        <td><strong>${esc(sv.employee_code)}</strong> ${esc(sv.employee_name || '')}</td>
-        <td>${esc(sv.vehicle_number)} <span class="muted-sm">(${esc(sv.vehicle_type)})</span></td>
-        <td>${esc(sv.check_type.toUpperCase())}</td>
-        <td><span class="badge ${Number(sv.compliant) ? 'badge-green' : 'badge-red'}">${esc(sv.status_label)}</span></td>
-        <td>${esc(sv.guard_name)}</td>
-        <td>${sv.photo_evidence ? `<button class="btn-outline-sm" onclick="viewPhotoModal(${sv.id})"><i class="fa-regular fa-image"></i> View</button>` : '<span class="muted-sm">None</span>'}</td>
+        <td data-label="Date & Time">${esc(sv.verification_date)} <span class="muted-sm">${esc(sv.verification_time)}</span></td>
+        <td data-label="Employee"><strong>${esc(sv.employee_code)}</strong> ${esc(sv.employee_name || '')}</td>
+        <td data-label="Vehicle">${esc(sv.vehicle_number)} <span class="muted-sm">(${esc(sv.vehicle_type)})</span></td>
+        <td data-label="Check">${esc(sv.check_type.toUpperCase())}</td>
+        <td data-label="Status"><span class="badge ${Number(sv.compliant) ? 'badge-green' : 'badge-red'}">${esc(sv.status_label)}</span></td>
+        <td data-label="Verified By">${esc(sv.guard_name)}</td>
+        <td data-label="Evidence">${sv.photo_evidence ? `<button class="btn-outline-sm" onclick="viewPhotoModal(${sv.id})"><i class="fa-regular fa-image"></i> View</button>` : '<span class="muted-sm">None</span>'}</td>
       </tr>
     `).join('')
     : `<tr><td colspan="7" class="muted-sm">No safety verifications recorded yet.</td></tr>`;
@@ -1218,16 +1466,126 @@ document.getElementById('safetyVerifyForm').addEventListener('submit', async (e)
 
 /* ==================== PENALTY MANAGEMENT TAB ==================== */
 function renderTierBadge(p) {
-  if (p.tier_action === 'auto_waived_1st') return '<span class="badge badge-green">1st Waived (Maaf)</span>';
-  if (p.tier_action === 'whatsapp_warning_2nd') return '<span class="badge badge-amber">2nd WA Warning</span>';
+  if (p.tier_action === 'auto_waived_1st') return '<span class="badge badge-green">1st Warning (Waived)</span>';
+  if (p.tier_action === 'whatsapp_warning_2nd') return '<span class="badge badge-amber">2nd Final Warning WA</span>';
   if (p.tier_action === 'whatsapp_pay_3rd') return '<span class="badge badge-red">3rd+ Pay Penalty WA</span>';
   return '';
 }
 
+function populatePenaltyEmployeeDropdowns() {
+  const opts = state.employees.map((e) =>
+    `<option value="${esc(e.emp_code)}">${esc(e.name)} (${esc(e.emp_code)})${e.phone ? ` — ${esc(e.phone)}` : ''}</option>`
+  ).join('');
+  const waSel = document.getElementById('waEmpSelect');
+  const mpSel = document.getElementById('mpEmpSelect');
+  if (waSel) {
+    const prev = waSel.value;
+    waSel.innerHTML = `<option value="">-- Select Employee Name --</option>${opts}`;
+    if (prev) waSel.value = prev;
+  }
+  if (mpSel) {
+    const prev = mpSel.value;
+    mpSel.innerHTML = `<option value="">-- Or Pick Employee Name --</option>${opts}`;
+    if (prev) mpSel.value = prev;
+  }
+}
+
+async function updateWaStrikePreview() {
+  const empCode = document.getElementById('waEmpSelect')?.value;
+  const cat = document.getElementById('waCategorySelect')?.value || 'late';
+  const badge = document.getElementById('waStrikePreviewBadge');
+  const amtInp = document.getElementById('waAmountInput');
+  if (!badge) return;
+  if (!empCode) {
+    badge.className = 'badge badge-muted';
+    badge.textContent = 'Select an employee to view strike level';
+    return;
+  }
+  try {
+    const res = await api(`/api/penalties/employee-strikes/${encodeURIComponent(empCode)}`);
+    const prior = Number(res.counts[cat] || 0);
+    const defaultAmt = res.defaults[cat] ?? 200;
+    if (amtInp && !amtInp.value) amtInp.value = String(defaultAmt);
+    const phoneNote = res.employee.phone ? `WA: ${res.employee.phone}` : 'No phone saved (uses company WA)';
+    if (prior === 0) {
+      badge.className = 'badge badge-green';
+      badge.textContent = `0 prior → Next: 1st Warning (Waived ₹0) • ${phoneNote}`;
+    } else if (prior === 1) {
+      badge.className = 'badge badge-amber';
+      badge.textContent = `1 prior → Next: 2nd Final Warning (WA) • ${phoneNote}`;
+    } else {
+      badge.className = 'badge badge-red';
+      badge.textContent = `${prior} prior → Next: 3rd+ PAY PENALTY (${res.currency}${defaultAmt}) • ${phoneNote}`;
+    }
+  } catch {
+    badge.className = 'badge badge-muted';
+    badge.textContent = 'Could not load strike count';
+  }
+}
+
+async function sendQuickWhatsAppNotice(mode) {
+  const empCode = document.getElementById('waEmpSelect')?.value;
+  if (!empCode) {
+    showToast('Please select an employee name first!');
+    return;
+  }
+  const category = document.getElementById('waCategorySelect')?.value || 'late';
+  const amountVal = document.getElementById('waAmountInput')?.value;
+  const reason = document.getElementById('waReasonInput')?.value.trim();
+
+  try {
+    const res = await api('/api/penalties/quick-whatsapp', {
+      method: 'POST',
+      body: {
+        employee_code: empCode,
+        category,
+        mode,
+        amount: amountVal !== '' ? Number(amountVal) : undefined,
+        reason
+      }
+    });
+    const stageLabel = res.tier_action === 'auto_waived_1st'
+      ? '1st Warning (Waived)'
+      : res.tier_action === 'whatsapp_warning_2nd'
+        ? '2nd Final Warning'
+        : 'Pay Penalty Notice';
+    showToast(`${stageLabel} ready! Opening WhatsApp...`, 3500);
+    window.open(res.whatsapp_link, '_blank', 'noopener');
+    document.getElementById('waReasonInput').value = '';
+    await refreshNotifications();
+    await loadPenaltiesTab();
+    await updateWaStrikePreview();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+document.getElementById('waEmpSelect')?.addEventListener('change', updateWaStrikePreview);
+document.getElementById('waCategorySelect')?.addEventListener('change', () => {
+  const amtInp = document.getElementById('waAmountInput');
+  if (amtInp) amtInp.value = '';
+  updateWaStrikePreview();
+});
+document.getElementById('sendAutoStrikeWaBtn')?.addEventListener('click', () => sendQuickWhatsAppNotice('auto'));
+document.getElementById('sendDirectPenaltyWaBtn')?.addEventListener('click', () => sendQuickWhatsAppNotice('force_penalty'));
+document.getElementById('mpEmpSelect')?.addEventListener('change', (e) => {
+  if (e.target.value) document.getElementById('mpEmpCode').value = e.target.value;
+});
+
 async function loadPenaltiesTab() {
   const st = document.getElementById('penFilterStatus').value;
   const cat = document.getElementById('penFilterCategory').value;
-  const res = await api(`/api/penalties?status=${encodeURIComponent(st)}&category=${encodeURIComponent(cat)}`);
+  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
+
+  const [res, empRes] = await Promise.all([
+    api(`/api/penalties?status=${encodeURIComponent(st)}&category=${encodeURIComponent(cat)}`),
+    isManager ? api('/api/employees') : Promise.resolve(null)
+  ]);
+  if (empRes?.employees) {
+    state.employees = empRes.employees;
+    populatePenaltyEmployeeDropdowns();
+    updateWaStrikePreview();
+  }
   state.penalties = res.penalties || [];
 
   const waNum = res.company_whatsapp_number || '9104630598';
@@ -1239,25 +1597,24 @@ async function loadPenaltiesTab() {
   document.getElementById('penRepeatCount').textContent = res.summary.repeatOffenders;
   document.getElementById('penTotalAmount').textContent = `${state.currency}${res.summary.totalApprovedAmount}`;
 
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
   document.getElementById('penaltiesTableBody').innerHTML = state.penalties.length
     ? state.penalties.map((p) => {
       const finalAmt = p.adjusted_amount !== null ? p.adjusted_amount : p.amount;
       const badgeCls = p.status === 'pending' ? 'badge-amber' : p.status === 'waived' ? 'badge-muted' : 'badge-green';
       return `
         <tr>
-          <td>${esc(p.violation_date)}</td>
-          <td><strong>${esc(p.employee_code)}</strong> ${esc(p.employee_name || '')}</td>
-          <td><span class="badge badge-blue">${esc(p.category.toUpperCase())}</span></td>
-          <td>
+          <td data-label="Date">${esc(p.violation_date)}</td>
+          <td data-label="Employee"><strong>${esc(p.employee_code)}</strong> ${esc(p.employee_name || '')}</td>
+          <td data-label="Category"><span class="badge badge-blue">${esc(p.category.toUpperCase())}</span></td>
+          <td data-label="Details">
             ${esc(p.reason)}
             ${renderTierBadge(p)}
             ${Number(p.is_repeat_offender) ? `<span class="badge badge-red">Repeat #${p.repeat_count}</span>` : `<span class="muted-sm">(#${p.repeat_count})</span>`}
           </td>
-          <td><strong>${state.currency}${finalAmt}</strong></td>
-          <td><span class="badge ${badgeCls}">${esc(p.status.toUpperCase())}</span></td>
-          <td>${esc(p.reviewed_by || '-')}</td>
-          <td>
+          <td data-label="Amount"><strong>${state.currency}${finalAmt}</strong></td>
+          <td data-label="Status"><span class="badge ${badgeCls}">${esc(p.status.toUpperCase())}</span></td>
+          <td data-label="Reviewed By">${esc(p.reviewed_by || '-')}</td>
+          <td data-label="Actions">
             ${isManager
               ? `<div class="status-group">
                    <button class="btn-outline-sm" onclick="openPenaltyReview(${p.id})"><i class="fa-solid fa-pen-to-square"></i> Review</button>
@@ -1358,12 +1715,12 @@ async function loadMembersAndUsersTab() {
 
   document.getElementById('membersListBody').innerHTML = state.employees.map((m) => `
     <tr>
-      <td><strong>${esc(m.emp_code)}</strong></td>
-      <td>${esc(m.name)}</td>
-      <td>${esc(m.department)}</td>
-      <td>${esc(m.designation || 'Staff')}</td>
-      <td>${esc(m.phone || m.email || '-')}</td>
-      <td>
+      <td data-label="ID"><strong>${esc(m.emp_code)}</strong></td>
+      <td data-label="Name">${esc(m.name)}</td>
+      <td data-label="Department">${esc(m.department)}</td>
+      <td data-label="Designation">${esc(m.designation || 'Staff')}</td>
+      <td data-label="Contact">${esc(m.phone || m.email || '-')}</td>
+      <td data-label="Action">
         <div class="status-group">
           <button class="btn-outline-sm" onclick="openEditMemberModal('${esc(m.emp_code)}')">
             <i class="fa-solid fa-pen"></i> Edit
@@ -1378,13 +1735,13 @@ async function loadMembersAndUsersTab() {
 
   document.getElementById('usersTableBody').innerHTML = state.users.map((u) => `
     <tr>
-      <td><strong>${esc(u.username)}</strong></td>
-      <td>${esc(u.full_name)}</td>
-      <td><span class="badge badge-blue">${esc(u.role.toUpperCase())}</span></td>
-      <td>${esc(u.employee_code || '-')}</td>
-      <td>${u.last_login ? esc(u.last_login.slice(0, 16).replace('T', ' ')) : 'Never'}</td>
-      <td><span class="badge ${Number(u.is_active) ? 'badge-green' : 'badge-red'}">${Number(u.is_active) ? 'Active' : 'Disabled'}</span></td>
-      <td>
+      <td data-label="Username"><strong>${esc(u.username)}</strong></td>
+      <td data-label="Full Name">${esc(u.full_name)}</td>
+      <td data-label="Role"><span class="badge badge-blue">${esc(u.role.toUpperCase())}</span></td>
+      <td data-label="Emp ID">${esc(u.employee_code || '-')}</td>
+      <td data-label="Last Login">${u.last_login ? esc(u.last_login.slice(0, 16).replace('T', ' ')) : 'Never'}</td>
+      <td data-label="Status"><span class="badge ${Number(u.is_active) ? 'badge-green' : 'badge-red'}">${Number(u.is_active) ? 'Active' : 'Disabled'}</span></td>
+      <td data-label="Action">
         <div class="status-group">
           <button class="btn-outline-sm" onclick="openResetUserPasswordModal(${u.id}, '${esc(u.username)}')">
             <i class="fa-solid fa-key"></i> Password
@@ -1422,6 +1779,14 @@ window.openEditMemberModal = function (empCode) {
       <label>Email</label>
       <input type="email" id="edEmpEmail" value="${esc(m.email || '')}" />
     </div>
+    <div class="form-group">
+      <label>Attendance Mode</label>
+      <select id="edEmpWorkMode">
+        <option value="both" ${(!m.work_mode || m.work_mode === 'both') ? 'selected' : ''}>Both (Company Wi-Fi + Online GPS)</option>
+        <option value="office" ${m.work_mode === 'office' ? 'selected' : ''}>Office Only (Company Wi-Fi Required)</option>
+        <option value="online" ${m.work_mode === 'online' ? 'selected' : ''}>Online Only (GPS Saved Location)</option>
+      </select>
+    </div>
     <button type="button" class="btn-primary btn-full" onclick="submitEditMember('${esc(m.emp_code)}')">Save Employee Details</button>
   `);
 };
@@ -1435,7 +1800,8 @@ window.submitEditMember = async function (empCode) {
         department: document.getElementById('edEmpDept').value.trim(),
         designation: document.getElementById('edEmpDesig').value.trim(),
         phone: document.getElementById('edEmpPhone').value.trim(),
-        email: document.getElementById('edEmpEmail').value.trim()
+        email: document.getElementById('edEmpEmail').value.trim(),
+        work_mode: document.getElementById('edEmpWorkMode').value
       }
     });
     closeModal();
@@ -1483,6 +1849,7 @@ document.getElementById('addMemberForm').addEventListener('submit', async (e) =>
         designation: document.getElementById('memDesig').value.trim(),
         phone: document.getElementById('memPhone').value.trim(),
         email: document.getElementById('memEmail').value.trim(),
+        work_mode: document.getElementById('memWorkMode').value,
         create_login: document.getElementById('memCreateLogin').checked,
         password: document.getElementById('memLoginPass').value || 'Employee@123'
       }
@@ -1578,14 +1945,14 @@ async function runReport() {
     `;
     document.getElementById('reportTableBody').innerHTML = data.employeeSummary.map((r) => `
       <tr>
-        <td><strong>${esc(r.emp_code)}</strong></td>
-        <td>${esc(r.name)}</td>
-        <td>${esc(r.department)}</td>
-        <td>${r.present}</td>
-        <td>${r.absent}</td>
-        <td>${r.late}</td>
-        <td>${r.total_hours}h</td>
-        <td><span class="pct-badge ${r.attendance_pct >= 75 ? 'pct-good' : 'pct-low'}">${r.attendance_pct}%</span></td>
+        <td data-label="ID"><strong>${esc(r.emp_code)}</strong></td>
+        <td data-label="Name">${esc(r.name)}</td>
+        <td data-label="Department">${esc(r.department)}</td>
+        <td data-label="Present">${r.present}</td>
+        <td data-label="Absent">${r.absent}</td>
+        <td data-label="Late">${r.late}</td>
+        <td data-label="Worked Hrs">${r.total_hours}h</td>
+        <td data-label="Attendance %"><span class="pct-badge ${r.attendance_pct >= 75 ? 'pct-good' : 'pct-low'}">${r.attendance_pct}%</span></td>
       </tr>
     `).join('');
   } else {
@@ -1602,13 +1969,13 @@ async function runReport() {
     document.getElementById('reportTableBody').innerHTML = data.verifications.length
       ? data.verifications.map((v) => `
         <tr>
-          <td>${esc(v.verification_date)}</td>
-          <td>${esc(v.verification_time)}</td>
-          <td><strong>${esc(v.employee_code)}</strong> ${esc(v.employee_name || '')}</td>
-          <td>${esc(v.vehicle_number)} (${esc(v.vehicle_type)})</td>
-          <td>${esc(v.check_type.toUpperCase())}</td>
-          <td><span class="badge ${Number(v.compliant) ? 'badge-green' : 'badge-red'}">${esc(v.status_label)}</span></td>
-          <td>${esc(v.guard_name)}</td>
+          <td data-label="Date">${esc(v.verification_date)}</td>
+          <td data-label="Time">${esc(v.verification_time)}</td>
+          <td data-label="Employee"><strong>${esc(v.employee_code)}</strong> ${esc(v.employee_name || '')}</td>
+          <td data-label="Vehicle">${esc(v.vehicle_number)} (${esc(v.vehicle_type)})</td>
+          <td data-label="Check">${esc(v.check_type.toUpperCase())}</td>
+          <td data-label="Outcome"><span class="badge ${Number(v.compliant) ? 'badge-green' : 'badge-red'}">${esc(v.status_label)}</span></td>
+          <td data-label="Guard">${esc(v.guard_name)}</td>
         </tr>
       `).join('')
       : `<tr><td colspan="7" class="muted-sm">No safety records in this period.</td></tr>`;
@@ -1710,6 +2077,7 @@ async function loadSettingsTab() {
   document.getElementById('setGraceMin').value = s.grace_period_minutes;
   document.getElementById('setWifiLabel').value = s.office_wifi_label;
   document.getElementById('setEnforceNet').checked = Boolean(s.enforce_office_network);
+  document.getElementById('setStrictWifiOnly').checked = Boolean(s.strict_wifi_only);
   document.getElementById('setAuthorizedIps').value = (s.authorized_ips_list || []).join('\n');
   document.getElementById('detectedIpLabel').textContent = setRes.your_ip || 'unknown';
   document.getElementById('setCurrency').value = s.currency_symbol;
@@ -1779,6 +2147,7 @@ document.getElementById('settingsForm').addEventListener('submit', async (e) => 
         grace_period_minutes: Number(document.getElementById('setGraceMin').value),
         office_wifi_label: document.getElementById('setWifiLabel').value.trim(),
         enforce_office_network: document.getElementById('setEnforceNet').checked,
+        strict_wifi_only: document.getElementById('setStrictWifiOnly').checked,
         authorized_ips_list: ips,
         currency_symbol: document.getElementById('setCurrency').value.trim() || '₹',
         late_penalty_amount: Number(document.getElementById('setLatePenalty').value),
@@ -1826,8 +2195,12 @@ function startNotificationPolling() {
   notifPollTimer = setInterval(() => {
     if (state.user && !document.hidden) {
       refreshNotifications();
+      if (['admin', 'super_admin', 'hr'].includes(state.user.role) &&
+          (state.activeTab === 'dashboardTab' || state.activeTab === 'markTab')) {
+        loadActiveTabData();
+      }
     }
-  }, 25000);
+  }, 15000);
 }
 
 function connectNotificationStream() {
@@ -1847,6 +2220,11 @@ function connectNotificationStream() {
       renderNotificationsUI();
       showToast(`${n.title}: ${n.message}`, 4500);
       if (state.activeTab === 'dashboardTab') renderRecentDashboardFeed();
+      if (['live_location_changed', 'off_wifi_location_shared', 'online_location_alert'].includes(n.type) &&
+          ['admin', 'super_admin', 'hr'].includes(state.user?.role) &&
+          (state.activeTab === 'dashboardTab' || state.activeTab === 'markTab')) {
+        loadActiveTabData();
+      }
     });
     es.onerror = () => {
       errors += 1;

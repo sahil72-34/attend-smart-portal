@@ -38,6 +38,14 @@ async function createSchema() {
       usual_lng DOUBLE PRECISION DEFAULT NULL,
       usual_location_label TEXT NOT NULL DEFAULT '',
       usual_radius_meters REAL NOT NULL DEFAULT 500,
+      live_lat DOUBLE PRECISION DEFAULT NULL,
+      live_lng DOUBLE PRECISION DEFAULT NULL,
+      live_accuracy REAL DEFAULT NULL,
+      live_location_label TEXT NOT NULL DEFAULT '',
+      live_location_is_different INTEGER NOT NULL DEFAULT 0,
+      live_location_distance_m REAL DEFAULT NULL,
+      live_updated_at TEXT DEFAULT NULL,
+      work_mode TEXT NOT NULL DEFAULT 'both',
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT ${tsDefault}
     );
@@ -65,6 +73,7 @@ async function createSchema() {
       office_wifi_label TEXT NOT NULL DEFAULT 'AttendX-Corp-5G',
       authorized_ips TEXT NOT NULL DEFAULT '["127.0.0.1/32","::1/128","192.168.0.0/16","10.0.0.0/8"]',
       enforce_office_network INTEGER NOT NULL DEFAULT 1,
+      strict_wifi_only INTEGER NOT NULL DEFAULT 0,
       currency_symbol TEXT NOT NULL DEFAULT '₹',
       late_penalty_amount REAL NOT NULL DEFAULT 200,
       helmet_penalty_amount REAL NOT NULL DEFAULT 500,
@@ -235,6 +244,15 @@ async function createSchema() {
   await ensureColumn('employees', 'usual_lng', 'DOUBLE PRECISION DEFAULT NULL');
   await ensureColumn('employees', 'usual_location_label', "TEXT NOT NULL DEFAULT ''");
   await ensureColumn('employees', 'usual_radius_meters', 'REAL NOT NULL DEFAULT 500');
+  await ensureColumn('employees', 'live_lat', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('employees', 'live_lng', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('employees', 'live_accuracy', 'REAL DEFAULT NULL');
+  await ensureColumn('employees', 'live_location_label', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('employees', 'live_location_is_different', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('employees', 'live_location_distance_m', 'REAL DEFAULT NULL');
+  await ensureColumn('employees', 'live_updated_at', 'TEXT DEFAULT NULL');
+  await ensureColumn('employees', 'work_mode', "TEXT NOT NULL DEFAULT 'both'");
+  await ensureColumn('office_settings', 'strict_wifi_only', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('penalties', 'tier_action', "TEXT NOT NULL DEFAULT 'pending_review'");
   await ensureColumn('penalties', 'whatsapp_dispatched', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('penalties', 'whatsapp_message', "TEXT NOT NULL DEFAULT ''");
