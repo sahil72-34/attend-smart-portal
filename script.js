@@ -194,6 +194,10 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 function handleForceLogout() {
   state.user = null;
   if (typeof stopLiveLocationWatcher === 'function') stopLiveLocationWatcher();
+  if (typeof notifPollTimer !== 'undefined' && notifPollTimer) {
+    clearInterval(notifPollTimer);
+    notifPollTimer = null;
+  }
   if (state.eventSource) {
     state.eventSource.close();
     state.eventSource = null;
@@ -2426,29 +2430,53 @@ document.getElementById('createBackupBtn').addEventListener('click', async () =>
   }
 });
 
-/* ==================== REAL-TIME NOTIFICATIONS ==================== */
+/* ==================== REAL-TIME CROSS-DEVICE SYNC & NOTIFICATIONS ==================== */
 let notifPollTimer = null;
+let syncDebounceTimer = null;
+let lastSyncAt = 0;
 
-function startNotificationPolling() {
+function scheduleLiveTabSync(force = false) {
+  if (!state.user || document.hidden) return;
+  const syncableTabs = ['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab'];
+  if (!syncableTabs.includes(state.activeTab)) return;
+  const now = Date.now();
+  if (!force && now - lastSyncAt < 2000) return;
+
+  clearTimeout(syncDebounceTimer);
+  syncDebounceTimer = setTimeout(() => {
+    lastSyncAt = Date.now();
+    loadActiveTabData();
+    refreshNotifications();
+  }, 220);
+}
+
+function startNotificationPolling(intervalMs = 5000) {
   if (notifPollTimer) return;
   notifPollTimer = setInterval(() => {
     if (state.user && !document.hidden) {
       refreshNotifications();
-      if (['admin', 'super_admin', 'hr'].includes(state.user.role) &&
-          (state.activeTab === 'dashboardTab' || state.activeTab === 'markTab')) {
+      if (['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab'].includes(state.activeTab)) {
+        lastSyncAt = Date.now();
         loadActiveTabData();
       }
     }
-  }, 15000);
+  }, intervalMs);
 }
+
+window.addEventListener('focus', () => scheduleLiveTabSync(false));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) scheduleLiveTabSync(false);
+});
 
 function connectNotificationStream() {
   if (state.eventSource) state.eventSource.close();
-  // Use lightweight polling on serverless deployments (vercel.app) to avoid SSE reconnect overhead
+  // Use fast 5s polling on serverless deployments (vercel.app) to keep phone & laptop synced
   if (location.hostname.endsWith('.vercel.app')) {
-    startNotificationPolling();
+    startNotificationPolling(5000);
     return;
   }
+  // Safety-net background poll (12s) alongside SSE so devices never drift out of sync
+  startNotificationPolling(12000);
   try {
     let errors = 0;
     const es = new EventSource('/api/notifications/stream');
@@ -2459,23 +2487,27 @@ function connectNotificationStream() {
       renderNotificationsUI();
       showToast(`${n.title}: ${n.message}`, 4500);
       if (state.activeTab === 'dashboardTab') renderRecentDashboardFeed();
-      if (['live_location_changed', 'off_wifi_location_shared', 'online_location_alert'].includes(n.type) &&
-          ['admin', 'super_admin', 'hr'].includes(state.user?.role) &&
-          (state.activeTab === 'dashboardTab' || state.activeTab === 'markTab')) {
-        loadActiveTabData();
-      }
+      scheduleLiveTabSync(true);
+    });
+    es.addEventListener('sync', () => {
+      errors = 0;
+      scheduleLiveTabSync(true);
     });
     es.onerror = () => {
       errors += 1;
       if (errors >= 2) {
         es.close();
         state.eventSource = null;
-        startNotificationPolling();
+        if (notifPollTimer) {
+          clearInterval(notifPollTimer);
+          notifPollTimer = null;
+        }
+        startNotificationPolling(5000);
       }
     };
     state.eventSource = es;
   } catch {
-    startNotificationPolling();
+    startNotificationPolling(5000);
   }
 }
 

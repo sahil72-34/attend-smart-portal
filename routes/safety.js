@@ -2,7 +2,7 @@ const express = require('express');
 const { get, all, run, insert } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { getPartsInTimezone } = require('../utils/time');
-const { createNotification, buildWhatsAppLink } = require('../services/notifier');
+const { createNotification, buildWhatsAppLink, broadcastSyncEvent } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
 
@@ -363,6 +363,7 @@ router.post('/verify', authenticate, requireRole('guard', 'admin', 'super_admin'
       [ins.id]
     );
 
+    broadcastSyncEvent('safety', { employee_code: empCode, action: 'verify' });
     res.status(201).json({ verification, penalty: createdPenalty, whatsapp_link: whatsappLink });
   } catch (err) {
     console.error('[Safety Verify Error]', err);

@@ -1,7 +1,7 @@
 const express = require('express');
 const { get, all, run } = require('../db');
 const { authenticate, requireRole } = require('../middleware/auth');
-const { createNotification, buildWhatsAppLink } = require('../services/notifier');
+const { createNotification, buildWhatsAppLink, broadcastSyncEvent } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
 const { getPartsInTimezone } = require('../utils/time');
@@ -184,6 +184,7 @@ router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin', 'h
        WHERE p.id = ?`,
       [id]
     );
+    broadcastSyncEvent('penalties', { id });
     res.json({ penalty: updated });
   } catch (err) {
     console.error('[Review Penalty Error]', err);

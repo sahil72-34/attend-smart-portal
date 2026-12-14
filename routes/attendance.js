@@ -8,7 +8,7 @@ const {
   evaluateCheckInStatus,
   calculateWorkingHours
 } = require('../utils/time');
-const { createNotification } = require('../services/notifier');
+const { createNotification, broadcastSyncEvent } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { runAttendanceAutomation } = require('../services/automation');
 const { logAudit } = require('../services/audit');
@@ -476,6 +476,7 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
     });
 
     const record = await get('SELECT * FROM attendance WHERE id = ?', [attendanceId]);
+    broadcastSyncEvent('attendance', { employee_code: employeeCode, action: 'check-in', status: record?.status });
     res.status(201).json({ record, penalty: createdPenalty, network: netCheck });
   } catch (err) {
     console.error('[Check-In Error]', err);
@@ -546,6 +547,7 @@ router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_
     });
 
     const record = await get('SELECT * FROM attendance WHERE id = ?', [existing.id]);
+    broadcastSyncEvent('attendance', { employee_code: employeeCode, action: 'check-out' });
     res.json({ record });
   } catch (err) {
     console.error('[Check-Out Error]', err);
@@ -585,6 +587,7 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
         }
       }
       await logAudit({ req, action: 'ATTENDANCE_MARK_ALL_PRESENT', entityType: 'attendance', entityId: date, details: `Marked all present at ${nowParts.hhmm} for ${date}` });
+      broadcastSyncEvent('attendance', { date, action: 'mark_all_present' });
       return res.json({ ok: true, message: `All employees marked Present at ${nowParts.hhmm} for ${date}` });
     }
 
@@ -603,12 +606,14 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
         }
       }
       await logAudit({ req, action: 'ATTENDANCE_FINALIZE_ABSENT', entityType: 'attendance', entityId: date, details: `Marked ${markedCount} unmarked employees absent` });
+      broadcastSyncEvent('attendance', { date, action: 'finalize_absent' });
       return res.json({ ok: true, markedCount, message: `Marked ${markedCount} unmarked employees as Absent at ${nowParts.hhmm}` });
     }
 
     if (action === 'reset_date') {
       await run('DELETE FROM attendance WHERE date = ?', [date]);
       await logAudit({ req, action: 'ATTENDANCE_RESET_DATE', entityType: 'attendance', entityId: date, details: `Cleared records for ${date}` });
+      broadcastSyncEvent('attendance', { date, action: 'reset_date' });
       return res.json({ ok: true, message: `Cleared attendance for ${date}` });
     }
 
@@ -709,6 +714,7 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
     });
 
     const record = await get('SELECT * FROM attendance WHERE id = ?', [attendanceId]);
+    broadcastSyncEvent('attendance', { employee_code: employeeCode, date, action: 'manual', status });
     res.json({ ok: true, record, penalty, marked_time: nowParts.hhmm });
   } catch (err) {
     console.error('[Manual Attendance Error]', err);
@@ -848,6 +854,7 @@ router.post('/location-ping', authenticate, requireRole('employee', 'admin', 'su
       });
     }
 
+    broadcastSyncEvent('attendance', { employee_code: employeeCode, action: 'location_ping' });
     res.json({
       ok: true,
       location_changed: changedSignificantly,

@@ -33,6 +33,17 @@ function broadcastNotification(record) {
   }
 }
 
+function broadcastSyncEvent(topic, data = {}) {
+  const payload = `event: sync\ndata: ${JSON.stringify({ topic, ...data, ts: Date.now() })}\n\n`;
+  for (const client of subscribers) {
+    try {
+      client.res.write(payload);
+    } catch {
+      subscribers.delete(client);
+    }
+  }
+}
+
 function normalizePhoneForWhatsApp(rawPhone) {
   const digits = String(rawPhone || '').replace(/\D/g, '');
   if (!digits) return '';
@@ -173,6 +184,7 @@ async function getNotificationsForUser(user, limit = 60) {
 
 module.exports = {
   addSseClient,
+  broadcastSyncEvent,
   createNotification,
   getNotificationsForUser,
   normalizePhoneForWhatsApp,
