@@ -811,6 +811,25 @@ function renderModeAndLocationCell(m) {
   return modeBadge;
 }
 
+function renderMobileEmpMeta(m, rec) {
+  const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
+  const timeText = rec.check_in_hhmm
+    ? `${esc(rec.check_in_hhmm)}${rec.check_out_hhmm ? `→${esc(rec.check_out_hhmm)}` : ''}`
+    : (rec.marked_time ? esc(rec.marked_time) : '');
+  const latVal = rec.location_lat ?? m.live_lat;
+  const lngVal = rec.location_lng ?? m.live_lng;
+  const hasLoc = latVal !== null && latVal !== undefined && lngVal !== null && lngVal !== undefined;
+  const isDiff = Number(rec.location_is_different || m.live_location_is_different) === 1;
+  const locChip = hasLoc
+    ? `<button type="button" class="loc-btn ${isDiff ? 'loc-diff' : ''}" style="padding:2px 6px;font-size:10.5px;" onclick="openLocationModal('${esc(m.emp_code)}')"><i class="fa-solid ${isDiff ? 'fa-triangle-exclamation' : 'fa-location-dot'}"></i> ${isDiff ? 'Alert' : 'Map'}</button>`
+    : '';
+  return `
+    ${timeText ? `<span class="att-meta-time"><i class="fa-regular fa-clock"></i> ${timeText}</span>` : ''}
+    <span class="pct-badge ${pctClass}" style="padding:2px 6px;font-size:10.5px;">${m.stats.pct}%</span>
+    ${locChip}
+  `;
+}
+
 function renderAdminAttendanceTable() {
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
   const modeFilter = state.attModeFilter || 'all';
@@ -833,13 +852,14 @@ function renderAdminAttendanceTable() {
       const hasLocAlert = Number(rec.location_is_different || m.live_location_is_different) === 1;
       return `
         <tr data-emp-row="${esc(m.emp_code)}" class="att-mobile-card${hasLocAlert ? ' row-loc-alert' : ''}">
-          <td data-label="ID" class="att-id-cell"><strong>#${esc(m.emp_code)}</strong></td>
-          <td data-label="Employee" class="att-name-cell"><strong>${esc(m.name)}</strong></td>
-          <td data-label="Department" class="att-dept-cell">${esc(m.department)}</td>
-          <td data-label="Mode & Location" class="att-mode-cell">${renderModeAndLocationCell(m)}</td>
-          <td data-label="Time" class="att-time-cell">${renderRowTimeBadge(rec)}</td>
-          <td data-label="Hours" class="att-hours-cell">${rec.working_hours ? `${rec.working_hours}h` : '-'}</td>
-          <td data-label="Mark Attendance" class="att-actions-cell">
+          <td class="att-emp-cell">
+            <div class="att-emp-primary">
+              <strong class="att-emp-name">${esc(m.name)}</strong>
+              <span class="att-emp-sub">#${esc(m.emp_code)} &bull; ${esc(m.department)}</span>
+            </div>
+            <div class="att-mobile-meta">${renderMobileEmpMeta(m, rec)}</div>
+          </td>
+          <td class="att-actions-cell">
             <div class="status-group att-status-grid">
               <button class="st-btn ${st === 'P' ? 'active-P' : ''}" data-st="P" onclick="markStatus('${esc(m.emp_code)}', 'P')" title="Present">P</button>
               <button class="st-btn ${st === 'A' ? 'active-A' : ''}" data-st="A" onclick="markStatus('${esc(m.emp_code)}', 'A')" title="Absent">A</button>
@@ -849,11 +869,18 @@ function renderAdminAttendanceTable() {
               <button class="st-btn ${st === 'OL' ? 'active-OL' : ''}" data-st="OL" onclick="markStatus('${esc(m.emp_code)}', 'OL')" title="On Leave">Leave</button>
             </div>
           </td>
-          <td data-label="Overall %" class="att-pct-cell"><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
+          <td class="att-mode-cell">${renderModeAndLocationCell(m)}</td>
+          <td class="att-time-cell">
+            <div class="att-time-stack">
+              ${renderRowTimeBadge(rec)}
+              ${rec.working_hours ? `<span class="muted-sm">${rec.working_hours}h</span>` : ''}
+            </div>
+          </td>
+          <td class="att-pct-cell"><span class="pct-badge ${pctClass}">${m.stats.pct}%</span></td>
         </tr>
       `;
     }).join('')
-    : `<tr><td colspan="8" class="muted-sm">No attendance records matching this filter.</td></tr>`;
+    : `<tr><td colspan="5" class="muted-sm">No attendance records matching this filter.</td></tr>`;
 }
 
 function renderEmployeeHistoryTable(history) {
@@ -1142,9 +1169,13 @@ function patchAttendanceRowUI(empCode, status, rec, itemObj) {
     btn.className = `st-btn${st === status ? ` active-${st}` : ''}`;
   });
   const timeCell = tr.querySelector('.att-time-cell');
-  if (timeCell) timeCell.innerHTML = renderRowTimeBadge(rec);
+  if (timeCell) {
+    timeCell.innerHTML = `<div class="att-time-stack">${renderRowTimeBadge(rec)}${rec?.working_hours ? `<span class="muted-sm">${rec.working_hours}h</span>` : ''}</div>`;
+  }
   const modeCell = tr.querySelector('.att-mode-cell');
   if (modeCell && itemObj) modeCell.innerHTML = renderModeAndLocationCell(itemObj);
+  const mobileMeta = tr.querySelector('.att-mobile-meta');
+  if (mobileMeta && itemObj) mobileMeta.innerHTML = renderMobileEmpMeta(itemObj, rec || {});
   const hasAlert = Number(rec?.location_is_different || itemObj?.live_location_is_different) === 1;
   tr.classList.toggle('row-loc-alert', hasAlert);
 }

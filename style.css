@@ -522,6 +522,61 @@ td { padding: 12px 15px; font-size: 13.5px; border-bottom: 1px solid var(--borde
 tr:hover td { background: rgba(59, 130, 246, 0.03); }
 
 /* Badges & Pills */
+/* Compact Attendance Row & Side-by-Side Actions */
+.att-emp-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.att-emp-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.25;
+}
+.att-emp-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.att-mobile-meta {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+.att-meta-time {
+  font-size: 11px;
+  color: #60a5fa;
+  font-weight: 600;
+}
+.att-time-stack {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.att-status-grid {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.att-status-grid .st-btn {
+  padding: 5px 9px;
+  min-width: 32px;
+  min-height: 30px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  text-align: center;
+  justify-content: center;
+  display: inline-flex;
+  align-items: center;
+}
+
 .status-group { display: inline-flex; gap: 4px; flex-wrap: wrap; }
 .st-btn {
   padding: 6px 10px; border-radius: 8px;
@@ -926,55 +981,59 @@ tr.att-mobile-card.row-loc-alert {
     padding: 12px 4px;
   }
 
-  /* Compact vertical layout for Daily Attendance Register cards (zero horizontal scroll) */
+  /* Mobile Compact Row: Employee Name on Left, All 6 Attendance Buttons Directly Beside It */
   tr.att-mobile-card {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      "id name pct"
-      "mode time time"
-      "actions actions actions";
-    gap: 5px 8px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
     align-items: center;
+    padding: 8px 10px;
     content-visibility: auto;
-    contain-intrinsic-size: 165px;
+    contain-intrinsic-size: 78px;
   }
   tr.att-mobile-card td {
     display: flex;
-    padding: 1px 0;
+    padding: 0;
     border-bottom: none !important;
     text-align: left;
     min-width: 0;
   }
   tr.att-mobile-card td::before { display: none !important; }
-  tr.att-mobile-card td.att-id-cell { grid-area: id; font-size: 12.5px; color: var(--primary); }
-  tr.att-mobile-card td.att-name-cell { grid-area: name; font-size: 14.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
-  tr.att-mobile-card td.att-pct-cell { grid-area: pct; justify-content: flex-end; }
-  tr.att-mobile-card td.att-dept-cell,
-  tr.att-mobile-card td.att-hours-cell { display: none; }
-  tr.att-mobile-card td.att-mode-cell { grid-area: mode; flex-wrap: wrap; }
-  tr.att-mobile-card td.att-time-cell { grid-area: time; justify-content: flex-end; }
+  tr.att-mobile-card td.att-emp-cell {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 2px;
+  }
+  tr.att-mobile-card .att-emp-name {
+    font-size: 13.5px;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  tr.att-mobile-card .att-emp-sub { font-size: 11px; }
+  tr.att-mobile-card .att-mobile-meta { display: flex; }
+  tr.att-mobile-card td.att-mode-cell,
+  tr.att-mobile-card td.att-time-cell,
+  tr.att-mobile-card td.att-pct-cell { display: none; }
   tr.att-mobile-card td.att-actions-cell {
-    grid-area: actions;
-    padding-top: 6px;
-    margin-top: 2px;
-    border-top: 1px solid var(--border);
+    justify-content: flex-end;
+    align-items: center;
+    flex-shrink: 0;
   }
   .att-status-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    width: 100%;
+    grid-template-columns: repeat(3, minmax(46px, 56px));
+    gap: 4px;
+    width: auto;
   }
   .att-status-grid .st-btn {
-    min-height: 40px;
-    padding: 6px 4px;
-    font-size: 13px;
+    min-height: 33px;
+    padding: 4px 4px;
+    font-size: 11.5px;
     font-weight: 700;
-    text-align: center;
-    justify-content: center;
-    display: inline-flex;
-    align-items: center;
+    border-radius: 7px;
   }
 }
 
