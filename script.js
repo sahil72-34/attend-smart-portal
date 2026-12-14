@@ -504,7 +504,9 @@ function applyCheckInButtonState(inOffBtn, inOnBtn, outBtn, todayRec, noLinkedEm
 }
 
 function renderEmployeeQuickCard(todayRec) {
-  document.getElementById('empWelcomeTitle').textContent = `Welcome, ${state.user.full_name} (ID: ${state.user.employee_code || '-'})`;
+  const inTime = todayRec?.check_in_hhmm || todayRec?.marked_time || '';
+  const welcomeEl = document.getElementById('empWelcomeTitle');
+  welcomeEl.innerHTML = `${esc(`Welcome, ${state.user.full_name} (ID: ${state.user.employee_code || '-'})`)}${inTime ? ` <span class="att-name-time"><i class="fa-regular fa-clock"></i> ${esc(inTime)}</span>` : ''}`;
   const st = state.officeSettings;
   const onWifi = Boolean(state.network?.isAuthorizedNetwork);
   document.getElementById('empShiftInfo').textContent = st
@@ -821,20 +823,27 @@ function renderModeAndLocationCell(m) {
   return modeBadge;
 }
 
+function renderEmpPrimaryHtml(m, rec) {
+  const inTime = rec?.check_in_hhmm || rec?.marked_time || '';
+  return `
+    <div class="att-emp-name-row">
+      <strong class="att-emp-name">${esc(m.name)}</strong>
+      ${inTime ? `<span class="att-name-time"><i class="fa-regular fa-clock"></i> ${esc(inTime)}</span>` : ''}
+    </div>
+    <span class="att-emp-sub">#${esc(m.emp_code)} &bull; ${esc(m.department)}</span>
+  `;
+}
+
 function renderMobileEmpMeta(m, rec) {
   const pctClass = m.stats.pct >= 75 ? 'pct-good' : 'pct-low';
-  const timeText = rec.check_in_hhmm
-    ? `${esc(rec.check_in_hhmm)}${rec.check_out_hhmm ? `→${esc(rec.check_out_hhmm)}` : ''}`
-    : (rec.marked_time ? esc(rec.marked_time) : '');
   const latVal = rec.location_lat ?? m.live_lat;
   const lngVal = rec.location_lng ?? m.live_lng;
   const hasLoc = latVal !== null && latVal !== undefined && lngVal !== null && lngVal !== undefined;
   const isDiff = Number(rec.location_is_different || m.live_location_is_different) === 1;
   const locChip = hasLoc
-    ? `<button type="button" class="loc-btn ${isDiff ? 'loc-diff' : ''}" style="padding:2px 6px;font-size:10.5px;" onclick="openLocationModal('${esc(m.emp_code)}')"><i class="fa-solid ${isDiff ? 'fa-triangle-exclamation' : 'fa-location-dot'}"></i> ${isDiff ? 'Alert' : 'Map'}</button>`
+    ? `<button type="button" class="loc-btn ${isDiff ? 'loc-diff' : ''}" style="padding:2px 6px;font-size:10.5px;" onclick="openLocationModal('${esc(m.emp_code)}')"><i class="fa-solid ${isDiff ? 'fa-triangle-exclamation' : 'fa-location-dot'}"></i> ${isDiff ? 'Off-Site Alert' : 'Map'}</button>`
     : '';
   return `
-    ${timeText ? `<span class="att-meta-time"><i class="fa-regular fa-clock"></i> ${timeText}</span>` : ''}
     <span class="pct-badge ${pctClass}" style="padding:2px 6px;font-size:10.5px;">${m.stats.pct}%</span>
     ${locChip}
   `;
@@ -863,10 +872,7 @@ function renderAdminAttendanceTable() {
       return `
         <tr data-emp-row="${esc(m.emp_code)}" class="att-mobile-card${hasLocAlert ? ' row-loc-alert' : ''}">
           <td class="att-emp-cell">
-            <div class="att-emp-primary">
-              <strong class="att-emp-name">${esc(m.name)}</strong>
-              <span class="att-emp-sub">#${esc(m.emp_code)} &bull; ${esc(m.department)}</span>
-            </div>
+            <div class="att-emp-primary">${renderEmpPrimaryHtml(m, rec)}</div>
             <div class="att-mobile-meta">${renderMobileEmpMeta(m, rec)}</div>
           </td>
           <td class="att-actions-cell">
@@ -935,6 +941,21 @@ function getBrowserGpsPosition() {
   });
 }
 
+function tryGetQuickGps(timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy: Math.round(pos.coords.accuracy || 0)
+      }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 30000 }
+    );
+  });
+}
+
 async function performCheckIn(mode = 'offline') {
   try {
     const payload = { mode };
@@ -944,6 +965,13 @@ async function performCheckIn(mode = 'offline') {
       payload.latitude = gps.latitude;
       payload.longitude = gps.longitude;
       payload.accuracy = gps.accuracy;
+    } else {
+      const quickGps = await tryGetQuickGps(2500);
+      if (quickGps) {
+        payload.latitude = quickGps.latitude;
+        payload.longitude = quickGps.longitude;
+        payload.accuracy = quickGps.accuracy;
+      }
     }
     const res = await api('/api/attendance/check-in', { method: 'POST', body: payload });
     const diffMsg = Number(res.record?.location_is_different) === 1 ? ' — RED ALERT: Location differs from saved location!' : '';
@@ -1184,6 +1212,8 @@ function patchAttendanceRowUI(empCode, status, rec, itemObj) {
   }
   const modeCell = tr.querySelector('.att-mode-cell');
   if (modeCell && itemObj) modeCell.innerHTML = renderModeAndLocationCell(itemObj);
+  const empPrimary = tr.querySelector('.att-emp-primary');
+  if (empPrimary && itemObj) empPrimary.innerHTML = renderEmpPrimaryHtml(itemObj, rec || {});
   const mobileMeta = tr.querySelector('.att-mobile-meta');
   if (mobileMeta && itemObj) mobileMeta.innerHTML = renderMobileEmpMeta(itemObj, rec || {});
   const hasAlert = Number(rec?.location_is_different || itemObj?.live_location_is_different) === 1;

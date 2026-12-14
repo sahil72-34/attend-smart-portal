@@ -673,3 +673,24 @@ test('10. HR/Admin registers vehicle and issues direct vehicle safety penalty wi
   assert.equal(directPen.data.penalty.amount, 450);
   assert.ok(directPen.data.whatsapp_link.startsWith('https://wa.me/'));
 });
+
+test('11. Offline check-in outside company network with GPS flags off-company location', async () => {
+  const admin = await loginAs('admin', 'NewAdminPassword@123');
+  await reqJson('/api/settings', {
+    method: 'PUT',
+    cookie: admin.cookie,
+    body: { enforce_office_network: false, strict_wifi_only: false }
+  });
+
+  const raj = await loginAs('128', 'Employee@123');
+  const offLocCheckIn = await reqJson('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: raj.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.128' },
+    body: { mode: 'offline', latitude: 23.0801, longitude: 72.6001, accuracy: 20 }
+  });
+  assert.equal(offLocCheckIn.status, 201);
+  assert.ok(/^\d{2}:\d{2}$/.test(offLocCheckIn.data.record.check_in_hhmm));
+  assert.equal(offLocCheckIn.data.record.location_is_different, 1);
+  assert.equal(offLocCheckIn.data.record.location_lat, 23.0801);
+});

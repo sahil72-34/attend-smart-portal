@@ -306,6 +306,9 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
     let locationIsDifferent = 0;
     let locationDistanceM = null;
     if (isValidCoordinates(lat, lng)) {
+      if (mode === 'offline' && !netCheck.isAuthorizedNetwork) {
+        locationIsDifferent = 1;
+      }
       if (emp.usual_lat === null || emp.usual_lng === null) {
         if (mode === 'online') {
           await run(
@@ -317,7 +320,9 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
       } else {
         locationDistanceM = calculateDistanceMeters(Number(emp.usual_lat), Number(emp.usual_lng), lat, lng);
         const radius = Number(emp.usual_radius_meters || 500);
-        locationIsDifferent = locationDistanceM > radius ? 1 : 0;
+        if (locationDistanceM > radius) {
+          locationIsDifferent = 1;
+        }
       }
     }
 
@@ -427,13 +432,14 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
     }
 
     // Location difference alert for Admin / HR
-    if (mode === 'online' && locationIsDifferent === 1) {
+    if (locationIsDifferent === 1 && isValidCoordinates(lat, lng)) {
+      const distNote = locationDistanceM !== null ? `${formatDistance(locationDistanceM)} away from regular location` : `off-company location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
       await createNotification({
         targetRole: 'hr',
         employeeCode,
         type: 'online_location_alert',
-        title: `Unusual Location: ${emp.name} (${employeeCode})`,
-        message: `${emp.name} checked in Online ${formatDistance(locationDistanceM)} away from their regular location at ${nowParts.hhmm}.`,
+        title: `Off-Location Check-In: ${emp.name} (${employeeCode})`,
+        message: `${emp.name} checked in (${mode}) from ${distNote} at ${nowParts.hhmm}.`,
         severity: 'danger'
       });
     }

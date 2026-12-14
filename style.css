@@ -531,6 +531,25 @@ tr:hover td { background: rgba(59, 130, 246, 0.03); }
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  width: 100%;
+}
+.att-emp-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.att-name-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.16);
+  color: #60a5fa;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 .att-emp-name {
   font-size: 13.5px;
