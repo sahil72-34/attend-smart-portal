@@ -301,7 +301,21 @@ function switchTab(tabId) {
   document.getElementById('sidebar').classList.remove('open');
   document.getElementById('sidebarBackdrop').classList.remove('open');
 
+  if (window.scrollY > 40) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   loadActiveTabData();
+}
+
+const scrollTopBtn = document.getElementById('scrollTopBtn');
+if (scrollTopBtn) {
+  window.addEventListener('scroll', () => {
+    scrollTopBtn.classList.toggle('hidden', window.scrollY < 260);
+  }, { passive: true });
+  scrollTopBtn.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 }
 
 document.querySelectorAll('#sidebarNav .nav-btn, #mobileBottomNav .mbn-btn[data-tab]').forEach((btn) => {
