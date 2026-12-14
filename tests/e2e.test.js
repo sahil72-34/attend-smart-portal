@@ -312,18 +312,19 @@ test('5. Reports (Daily/Monthly Attendance & Safety), Audit Logs & Backups', asy
   assert.ok(backupRes.data.backup.filename.startsWith('attendx-backup-'));
 });
 
-test('6. Exact 20 company employees (including Sahil & Rina, old demo removed), exact marked_time, statuses, 3x Late WA & automation', async () => {
+test('6. Exact 24 company employees (including Saniya Malek, Dipak Padhiyar, Raj, Dishant, old demo removed), exact marked_time, statuses, 3x Late WA & automation', async () => {
   const hr = await loginAs('hr', 'Hr@123');
 
-  // Verify exact 20 requested employees and NO old demo names
+  // Verify exact 24 requested employees and NO old demo names
   const empRes = await reqJson('/api/employees', { cookie: hr.cookie });
   assert.equal(empRes.status, 200);
-  assert.equal(empRes.data.employees.length, 20);
+  assert.equal(empRes.data.employees.length, 24);
   const names = new Set(empRes.data.employees.map((e) => e.name));
   for (const expectedName of [
     'Dhanashree', 'Disha', 'Manav', 'Dhyan', 'Mayur', 'Chandresh',
     'Aastha', 'Mudra', 'Aneri', 'Hamza', 'Pratibha', 'Priti',
-    'Janvi', 'Hemant', 'Ankit', 'Mehul', 'Manali', 'Shreya', 'Sahil', 'Rina'
+    'Janvi', 'Hemant', 'Ankit', 'Mehul', 'Manali', 'Shreya', 'Sahil', 'Rina',
+    'Saniya Malek', 'Dipak Padhiyar', 'Raj', 'Dishant'
   ]) {
     assert.ok(names.has(expectedName), `Missing employee ${expectedName}`);
   }

@@ -118,7 +118,7 @@ async function seedDatabase() {
   await run("DELETE FROM users WHERE username IN ('emp101', 'emp102', 'emp103', 'emp104', 'emp105')");
   await run("DELETE FROM vehicles WHERE employee_code IN ('101', '102', '103', '104', '105')");
 
-  // Exact 20 Company Employees
+  // Company Employees (24 active roster)
   const companyEmployees = [
     { code: '106', name: 'Dhanashree', dept: 'General', desig: 'Employee', email: 'dhanashree@attendx.local' },
     { code: '107', name: 'Disha', dept: 'General', desig: 'Employee', email: 'disha@attendx.local' },
@@ -139,7 +139,11 @@ async function seedDatabase() {
     { code: '122', name: 'Manali', dept: 'General', desig: 'Employee', email: 'manali@attendx.local' },
     { code: '123', name: 'Shreya', dept: 'General', desig: 'Employee', email: 'shreya@attendx.local' },
     { code: '124', name: 'Sahil', dept: 'General', desig: 'Employee', email: 'sahil@attendx.local' },
-    { code: '125', name: 'Rina', dept: 'General', desig: 'Employee', email: 'rina@attendx.local' }
+    { code: '125', name: 'Rina', dept: 'General', desig: 'Employee', email: 'rina@attendx.local' },
+    { code: '126', name: 'Saniya Malek', dept: 'General', desig: 'Employee', email: 'saniyamalek@attendx.local' },
+    { code: '127', name: 'Dipak Padhiyar', dept: 'General', desig: 'Employee', email: 'dipakpadhiyar@attendx.local' },
+    { code: '128', name: 'Raj', dept: 'General', desig: 'Employee', email: 'raj@attendx.local' },
+    { code: '129', name: 'Dishant', dept: 'General', desig: 'Employee', email: 'dishant@attendx.local' }
   ];
 
   const existingEmpRows = await all('SELECT emp_code FROM employees');
