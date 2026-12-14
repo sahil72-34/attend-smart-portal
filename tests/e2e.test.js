@@ -9,6 +9,13 @@ process.env.DATA_DIR = path.join(tmpRoot, 'data');
 process.env.BACKUP_DIR = path.join(tmpRoot, 'backups');
 process.env.PORT = '0';
 process.env.ALLOW_INSECURE_COOKIES = 'true';
+// Isolate E2E tests onto temporary SQLite so live .env Postgres DB is never polluted
+if (!process.env.TEST_USE_LIVE_DB) {
+  process.env.DATABASE_URL = '';
+  process.env.POSTGRES_URL = '';
+  process.env.POSTGRES_PRISMA_URL = '';
+  process.env.NEON_DATABASE_URL = '';
+}
 
 const { app, ensureInitialized } = require('../app');
 const { closeDb } = require('../db');
