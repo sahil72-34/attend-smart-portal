@@ -198,12 +198,11 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important
 .login-top-actions { display: flex; gap: 10px; align-items: center; }
 
 .login-grid {
-  max-width: 1200px;
+  max-width: 440px;
   width: 100%;
   margin: auto;
-  display: grid;
-  grid-template-columns: 1.1fr 0.9fr;
-  gap: 36px;
+  display: flex;
+  justify-content: center;
   align-items: center;
 }
 .hero-pill {
@@ -245,6 +244,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important
 .hf-card span { font-size: 12.5px; color: var(--text-muted); }
 
 .login-card {
+  width: 100%;
   background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 22px;

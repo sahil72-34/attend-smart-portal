@@ -156,14 +156,6 @@ document.getElementById('togglePasswordBtn').addEventListener('click', () => {
     : '<i class="fa-regular fa-eye"></i>';
 });
 
-document.querySelectorAll('.demo-role-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.getElementById('loginUsername').value = btn.dataset.user;
-    document.getElementById('loginPassword').value = btn.dataset.pass;
-    document.getElementById('loginForm').requestSubmit();
-  });
-});
-
 document.getElementById('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const errBox = document.getElementById('loginError');

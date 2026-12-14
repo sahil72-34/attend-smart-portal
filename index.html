@@ -26,8 +26,8 @@
   <!-- jsPDF & AutoTable for PDF Report Export -->
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=15" />
-  <script defer src="script.js?v=15"></script>
+  <link rel="stylesheet" href="style.css?v=16" />
+  <script defer src="script.js?v=16"></script>
 </head>
 <body>
 
@@ -52,40 +52,10 @@
     </div>
 
     <div class="login-grid">
-      <div class="login-hero">
-        <span class="hero-pill"><i class="fa-solid fa-bolt"></i> Enterprise Attendance &amp; Gate Safety</span>
-        <h1>Smart Workforce Attendance &amp; Vehicle Safety Portal</h1>
-        <p>Unified check-in verification over authorized company networks, real-time gate helmet &amp; seat belt compliance, penalty governance, and instant Excel/PDF reporting.</p>
-
-        <div class="hero-features">
-          <div class="hf-card">
-            <i class="fa-solid fa-wifi"></i>
-            <div>
-              <h4>Server-Verified Wi-Fi</h4>
-              <span>IP &amp; subnet verified check-ins with automatic grace period &amp; late detection.</span>
-            </div>
-          </div>
-          <div class="hf-card">
-            <i class="fa-solid fa-helmet-safety"></i>
-            <div>
-              <h4>Gate Safety &amp; Vehicles</h4>
-              <span>Security Guard helmet &amp; seat belt verification with optional photo evidence.</span>
-            </div>
-          </div>
-          <div class="hf-card">
-            <i class="fa-solid fa-scale-balanced"></i>
-            <div>
-              <h4>Admin Penalty Review</h4>
-              <span>Configurable violation rules with mandatory admin approval before deduction.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <div class="login-card">
         <div class="login-card-header">
           <h2>Sign in to Portal</h2>
-          <p>Enter your company credentials to access your role dashboard</p>
+          <p>Enter your company credentials to access your dashboard</p>
         </div>
 
         <form id="loginForm" class="auth-form">
@@ -93,7 +63,7 @@
             <label for="loginUsername">Employee Name, ID, Username or Email</label>
             <div class="input-icon">
               <i class="fa-solid fa-user"></i>
-              <input type="text" id="loginUsername" placeholder="e.g. dhanashree, saniyamalek, admin, hr" autocomplete="username" required />
+              <input type="text" id="loginUsername" placeholder="Enter your name, ID or username" autocomplete="username" required />
             </div>
           </div>
 
@@ -114,27 +84,6 @@
             <i class="fa-solid fa-right-to-bracket"></i> Sign In
           </button>
         </form>
-
-        <div class="demo-roles-box">
-          <div class="demo-title">Quick Role Access (Demo Accounts)</div>
-          <div class="demo-btn-grid">
-            <button type="button" class="demo-role-btn" data-user="admin" data-pass="Admin@123">
-              <i class="fa-solid fa-user-tie"></i> Admin
-            </button>
-            <button type="button" class="demo-role-btn" data-user="hr" data-pass="Hr@123">
-              <i class="fa-solid fa-user-check"></i> HR Manager
-            </button>
-            <button type="button" class="demo-role-btn" data-user="dhanashree" data-pass="dhanashree@1234">
-              <i class="fa-solid fa-id-badge"></i> Employee
-            </button>
-            <button type="button" class="demo-role-btn" data-user="guard1" data-pass="Guard@123">
-              <i class="fa-solid fa-shield-halved"></i> Guard
-            </button>
-            <button type="button" class="demo-role-btn" data-user="superadmin" data-pass="SuperAdmin@123" style="grid-column: span 2;">
-              <i class="fa-solid fa-crown"></i> Super Admin
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   </div>
