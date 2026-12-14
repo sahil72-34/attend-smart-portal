@@ -1,18 +1,33 @@
 {
+  "id": "/",
   "name": "AttendX Pro — Smart Attendance & Safety Portal",
   "short_name": "AttendX Pro",
   "description": "Smart Company Management, Employee Attendance & Vehicle Safety Verification Portal",
-  "start_url": "/",
+  "start_url": "/?source=pwa",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#070b14",
   "theme_color": "#2563eb",
-  "orientation": "any",
+  "orientation": "portrait-primary",
+  "categories": ["business", "productivity"],
   "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "/icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

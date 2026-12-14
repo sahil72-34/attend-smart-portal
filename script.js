@@ -99,6 +99,15 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+function isRunningStandaloneApp() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+if (isRunningStandaloneApp()) {
+  document.getElementById('installPwaBtn')?.classList.add('hidden');
+  document.getElementById('installPwaBtnLogin')?.classList.add('hidden');
+}
+
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   state.deferredInstallPrompt = e;
@@ -107,16 +116,19 @@ window.addEventListener('beforeinstallprompt', (e) => {
 async function promptInstallPwa() {
   if (state.deferredInstallPrompt) {
     state.deferredInstallPrompt.prompt();
-    await state.deferredInstallPrompt.userChoice;
+    const choice = await state.deferredInstallPrompt.userChoice;
     state.deferredInstallPrompt = null;
+    if (choice?.outcome === 'accepted') {
+      showToast('AttendX Pro App installing on your device!', 3000);
+    }
     return;
   }
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   openModal('Download & Install AttendX App', `
-    <p class="sub-text" style="margin:0;">Install <strong>AttendX Pro</strong> on your phone or desktop for 1-tap attendance check-in:</p>
+    <p class="sub-text" style="margin:0;">Install <strong>AttendX Pro</strong> on your iPhone or Android for full-screen native app speed:</p>
     ${isIos
-      ? `<div class="feed-item"><div><strong>iPhone / iPad (Safari)</strong><p>1. Tap the <strong>Share</strong> icon (<i class="fa-solid fa-arrow-up-from-bracket"></i>) at the bottom.<br>2. Scroll down and tap <strong>Add to Home Screen</strong>.</p></div></div>`
-      : `<div class="feed-item"><div><strong>Android (Chrome / Edge)</strong><p>1. Tap the <strong>3-dot menu (&vellip;)</strong> in the top-right.<br>2. Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p></div></div>`}
+      ? `<div class="feed-item"><div><strong>iPhone / iPad (Safari)</strong><p>1. Open this link in <strong>Safari</strong>.<br>2. Tap the <strong>Share</strong> icon (<i class="fa-solid fa-arrow-up-from-bracket"></i>) at the bottom.<br>3. Scroll down &amp; tap <strong>Add to Home Screen</strong> &rarr; <strong>Add</strong>.</p></div></div>`
+      : `<div class="feed-item"><div><strong>Android (Chrome / Edge)</strong><p>1. Tap the <strong>3-dot menu (&vellip;)</strong> in top-right.<br>2. Tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>) &rarr; <strong>Install</strong>.</p></div></div>`}
     <div class="feed-item"><div><strong>Desktop (Chrome / Edge)</strong><p>Click the <strong>Install</strong> icon on the right side of the browser address bar.</p></div></div>
   `);
 }
