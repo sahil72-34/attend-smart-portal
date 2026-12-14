@@ -101,7 +101,7 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(ROOT_DIR, 'index.html'));
 });
 
-app.use('/icons', express.static(path.join(ROOT_DIR, 'icons'), { maxAge: '7d' }));
+app.use('/icons', express.static(path.join(ROOT_DIR, 'icons'), { maxAge: '1h' }));
 
 app.get('/:file', (req, res, next) => {
   if (ALLOWED_ROOT_FILES.has(req.params.file)) {

@@ -124,8 +124,8 @@ async function promptInstallPwa() {
     return;
   }
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  openModal('Download & Install AttendX App', `
-    <p class="sub-text" style="margin:0;">Install <strong>AttendX Pro</strong> on your iPhone or Android for full-screen native app speed:</p>
+  openModal('Download & Install TEJASKP AI App', `
+    <p class="sub-text" style="margin:0;">Install <strong>TEJASKP AI</strong> on your iPhone or Android for full-screen native app speed:</p>
     ${isIos
       ? `<div class="feed-item"><div><strong>iPhone / iPad (Safari)</strong><p>1. Open this link in <strong>Safari</strong>.<br>2. Tap the <strong>Share</strong> icon (<i class="fa-solid fa-arrow-up-from-bracket"></i>) at the bottom.<br>3. Scroll down &amp; tap <strong>Add to Home Screen</strong> &rarr; <strong>Add</strong>.</p></div></div>`
       : `<div class="feed-item"><div><strong>Android (Chrome / Edge)</strong><p>1. Tap the <strong>3-dot menu (&vellip;)</strong> in top-right.<br>2. Tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>) &rarr; <strong>Install</strong>.</p></div></div>`}
