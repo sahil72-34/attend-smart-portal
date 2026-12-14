@@ -1,9 +1,9 @@
-const CACHE_NAME = 'attendx-pro-v13';
+const CACHE_NAME = 'attendx-pro-v14';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/style.css',
-  '/script.js',
+  '/style.css?v=14',
+  '/script.js?v=14',
   '/manifest.json',
   '/icons/icon.svg',
   '/icons/icon-180.png',

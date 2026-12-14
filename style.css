@@ -945,7 +945,7 @@ tr.att-mobile-card.row-loc-alert {
     display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); z-index: 52;
   }
   .main-content {
-    padding: 14px 14px calc(84px + env(safe-area-inset-bottom));
+    padding: 12px 8px calc(84px + env(safe-area-inset-bottom));
   }
   .mobile-bottom-nav {
     display: flex;
@@ -1031,15 +1031,16 @@ tr.att-mobile-card.row-loc-alert {
     padding: 12px 4px;
   }
 
-  /* Mobile Compact Row: Employee Name on Left, All 6 Attendance Buttons Directly Beside It */
+  /* Mobile Single-Row Compact Layout: Employee Name on Left, All 6 Buttons Side-by-Side on Right */
+  #adminRegisterCard tbody { padding: 6px; gap: 6px; }
   tr.att-mobile-card {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
+    gap: 6px;
     align-items: center;
-    padding: 8px 10px;
+    padding: 7px 8px;
     content-visibility: auto;
-    contain-intrinsic-size: 78px;
+    contain-intrinsic-size: 58px;
   }
   tr.att-mobile-card td {
     display: flex;
@@ -1056,14 +1057,15 @@ tr.att-mobile-card.row-loc-alert {
     gap: 2px;
   }
   tr.att-mobile-card .att-emp-name {
-    font-size: 13.5px;
-    display: -webkit-box;
-    -webkit-line-clamp: 1;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    font-size: 13px;
+    line-height: 1.2;
   }
-  tr.att-mobile-card .att-emp-sub { font-size: 11px; }
-  tr.att-mobile-card .att-mobile-meta { display: flex; }
+  tr.att-mobile-card .att-name-time {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+  tr.att-mobile-card .att-emp-sub { font-size: 10.5px; }
+  tr.att-mobile-card .att-mobile-meta { display: flex; margin-top: 1px; gap: 4px; }
   tr.att-mobile-card td.att-mode-cell,
   tr.att-mobile-card td.att-time-cell,
   tr.att-mobile-card td.att-pct-cell { display: none; }
@@ -1073,17 +1075,27 @@ tr.att-mobile-card.row-loc-alert {
     flex-shrink: 0;
   }
   .att-status-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(46px, 56px));
-    gap: 4px;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 3px;
     width: auto;
   }
   .att-status-grid .st-btn {
-    min-height: 33px;
-    padding: 4px 4px;
-    font-size: 11.5px;
+    min-width: 27px;
+    min-height: 32px;
+    padding: 4px 5px;
+    font-size: 10.5px;
     font-weight: 700;
-    border-radius: 7px;
+    border-radius: 6px;
+    line-height: 1;
+  }
+}
+
+@media (max-width: 350px) {
+  .att-status-grid {
+    flex-wrap: wrap;
+    max-width: 162px;
+    justify-content: flex-end;
   }
 }
 

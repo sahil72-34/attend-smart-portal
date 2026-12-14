@@ -97,6 +97,7 @@ const ALLOWED_ROOT_FILES = new Set([
 ]);
 
 app.get('/', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(path.join(ROOT_DIR, 'index.html'));
 });
 
@@ -105,9 +106,7 @@ app.use('/icons', express.static(path.join(ROOT_DIR, 'icons'), { maxAge: '7d' })
 app.get('/:file', (req, res, next) => {
   if (ALLOWED_ROOT_FILES.has(req.params.file)) {
     const filePath = path.join(ROOT_DIR, req.params.file);
-    if (req.params.file === 'sw.js') {
-      res.setHeader('Cache-Control', 'no-cache');
-    }
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     return res.sendFile(filePath);
   }
   next();
