@@ -1151,13 +1151,19 @@ tr.att-mobile-card.row-loc-alert {
 
 @media (max-width: 600px) {
   .login-shell { padding: 14px; }
+  .login-topbar { gap: 8px; margin-bottom: 16px; }
+  .brand-inline { gap: 9px; min-width: 0; }
+  .brand-inline strong { font-size: 16px; }
+  .brand-inline span { font-size: 11px; }
+  .login-top-actions { gap: 6px; flex-shrink: 0; }
+  .login-top-actions .btn-outline-sm { padding: 8px 10px; font-size: 12px; white-space: nowrap; }
   .login-card { padding: 20px 16px; border-radius: 18px; }
-  .login-hero h1 { font-size: 24px; }
   .topbar { gap: 10px; margin-bottom: 14px; }
   .topbar h1 { font-size: 18px; }
-  .topbar-right { width: 100%; justify-content: space-between; gap: 6px; }
-  .net-pill { flex: 1; min-width: 0; padding: 6px 10px; font-size: 11.5px; }
+  .topbar-right { width: 100%; justify-content: flex-start; gap: 6px; }
+  .net-pill { flex: 1 1 100%; width: 100%; justify-content: flex-start; padding: 7px 11px; font-size: 12px; }
   .net-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .date-picker-box { flex: 1; min-width: 0; }
   .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
   .stat-card { padding: 10px 11px; gap: 8px; border-radius: 12px; }
   .stat-icon { width: 34px; height: 34px; font-size: 14px; border-radius: 10px; }
