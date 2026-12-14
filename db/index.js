@@ -35,12 +35,24 @@ function getDbDriver() {
   return USE_POSTGRES ? 'postgres' : 'sqlite';
 }
 
+function sanitizePgConnectionString(connStr) {
+  if (!connStr || process.env.DATABASE_SSL === 'false') return connStr;
+  try {
+    const parsed = new URL(connStr);
+    // Strip sslmode so our explicit ssl: { rejectUnauthorized: false } option is respected for Supabase pooler
+    parsed.searchParams.delete('sslmode');
+    return parsed.toString();
+  } catch {
+    return connStr;
+  }
+}
+
 function initConnection() {
   if (USE_POSTGRES) {
     if (!pgPool) {
       const { Pool } = require('pg');
       pgPool = new Pool({
-        connectionString: POSTGRES_CONN_STR,
+        connectionString: sanitizePgConnectionString(POSTGRES_CONN_STR),
         ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
         max: process.env.VERCEL ? 5 : 15,
         idleTimeoutMillis: 20000,

@@ -167,6 +167,11 @@ async function seedDatabase() {
   // Seed initial users & ensure HR user exists
   const existingUserRows = await all('SELECT id, username, role, employee_code FROM users');
   const existingUsernames = new Set(existingUserRows.map((r) => r.username.toLowerCase()));
+  const existingByEmpCode = new Map(
+    existingUserRows
+      .filter((r) => r.role === 'employee' && r.employee_code)
+      .map((r) => [r.employee_code, r])
+  );
 
   if (existingUsernames.size === 0) {
     const adminHash = await bcrypt.hash('Admin@123', 10);
@@ -208,10 +213,7 @@ async function seedDatabase() {
     const legacyUname = `emp${emp.code}`;
 
     // Check if an account already exists for this employee (either legacy emp<code> or name-based)
-    const existingByCode = await get(
-      `SELECT id, username FROM users WHERE role = 'employee' AND employee_code = ?`,
-      [emp.code]
-    );
+    const existingByCode = existingByEmpCode.get(emp.code) || null;
 
     if (existingByCode) {
       // One-time migration from legacy emp<code> username / Employee@123 password to <name> / <name>@1234
