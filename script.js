@@ -675,6 +675,10 @@ async function loadAttendanceTab() {
 }
 
 function renderSelfAttendanceTags(todayRec, noLinkedEmp = false) {
+  const selfPanel = document.getElementById('selfAttendancePanel');
+  if (selfPanel) {
+    selfPanel.classList.toggle('hidden', noLinkedEmp || state.user?.role === 'guard');
+  }
   const tags = document.getElementById('attSelfStatusTags');
   const inOffBtn = document.getElementById('selfCheckInOfflineBtn');
   const inOnBtn = document.getElementById('selfCheckInOnlineBtn');
@@ -684,7 +688,6 @@ function renderSelfAttendanceTags(todayRec, noLinkedEmp = false) {
   applyCheckInButtonState(inOffBtn, inOnBtn, outBtn, todayRec, noLinkedEmp);
 
   if (noLinkedEmp) {
-    tags.innerHTML = `<span class="badge badge-muted">Admin / HR register mode active (use table below to manage Offline &amp; Online attendance)</span>`;
     return;
   }
 

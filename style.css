@@ -825,13 +825,15 @@ tr.att-mobile-card.row-loc-alert {
   .table-wrap { overflow-x: visible; }
   table, thead, tbody, th, td, tr { display: block; width: 100%; }
   thead { display: none; }
-  tbody { display: grid; gap: 10px; padding: 10px; }
+  tbody { display: grid; gap: 8px; padding: 8px; }
   tbody tr {
     background: var(--input-bg);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 12px 14px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+    border-radius: 13px;
+    padding: 10px 12px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+    max-width: 100%;
+    overflow: hidden;
   }
   tbody tr td {
     display: flex;
@@ -865,49 +867,49 @@ tr.att-mobile-card.row-loc-alert {
     padding: 12px 4px;
   }
 
-  /* Special sleek vertical layout for Daily Attendance Register cards */
+  /* Compact vertical layout for Daily Attendance Register cards (zero horizontal scroll) */
   tr.att-mobile-card {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "id name pct"
-      "dept dept hours"
-      "mode mode mode"
-      "time time time"
+      "mode time time"
       "actions actions actions";
-    gap: 6px 8px;
+    gap: 5px 8px;
     align-items: center;
   }
   tr.att-mobile-card td {
     display: flex;
-    padding: 2px 0;
+    padding: 1px 0;
     border-bottom: none !important;
     text-align: left;
+    min-width: 0;
   }
   tr.att-mobile-card td::before { display: none !important; }
-  tr.att-mobile-card td.att-id-cell { grid-area: id; font-size: 13px; color: var(--primary); }
-  tr.att-mobile-card td.att-name-cell { grid-area: name; font-size: 15px; font-weight: 700; }
+  tr.att-mobile-card td.att-id-cell { grid-area: id; font-size: 12.5px; color: var(--primary); }
+  tr.att-mobile-card td.att-name-cell { grid-area: name; font-size: 14.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
   tr.att-mobile-card td.att-pct-cell { grid-area: pct; justify-content: flex-end; }
-  tr.att-mobile-card td.att-dept-cell { grid-area: dept; font-size: 12px; color: var(--text-muted); }
-  tr.att-mobile-card td.att-hours-cell { grid-area: hours; justify-content: flex-end; font-size: 12px; color: var(--text-muted); }
-  tr.att-mobile-card td.att-mode-cell { grid-area: mode; padding-top: 4px; }
-  tr.att-mobile-card td.att-time-cell { grid-area: time; }
+  tr.att-mobile-card td.att-dept-cell,
+  tr.att-mobile-card td.att-hours-cell { display: none; }
+  tr.att-mobile-card td.att-mode-cell { grid-area: mode; flex-wrap: wrap; }
+  tr.att-mobile-card td.att-time-cell { grid-area: time; justify-content: flex-end; }
   tr.att-mobile-card td.att-actions-cell {
     grid-area: actions;
-    padding-top: 8px;
-    margin-top: 4px;
+    padding-top: 6px;
+    margin-top: 2px;
     border-top: 1px solid var(--border);
   }
   .att-status-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 7px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
     width: 100%;
   }
   .att-status-grid .st-btn {
-    min-height: 42px;
-    padding: 8px 6px;
-    font-size: 12.5px;
+    min-height: 40px;
+    padding: 6px 4px;
+    font-size: 13px;
+    font-weight: 700;
     text-align: center;
     justify-content: center;
     display: inline-flex;
@@ -919,23 +921,26 @@ tr.att-mobile-card.row-loc-alert {
   .login-shell { padding: 14px; }
   .login-card { padding: 20px 16px; border-radius: 18px; }
   .login-hero h1 { font-size: 24px; }
+  .topbar { gap: 10px; margin-bottom: 14px; }
   .topbar h1 { font-size: 18px; }
-  .topbar-right { width: 100%; justify-content: space-between; }
-  .net-pill { flex: 1; min-width: 0; }
+  .topbar-right { width: 100%; justify-content: space-between; gap: 6px; }
+  .net-pill { flex: 1; min-width: 0; padding: 6px 10px; font-size: 11.5px; }
   .net-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .stat-card { padding: 14px 12px; gap: 10px; }
-  .stat-icon { width: 38px; height: 38px; font-size: 15px; }
-  .stat-card h3 { font-size: 18px; }
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .stat-card { padding: 10px 11px; gap: 8px; border-radius: 12px; }
+  .stat-icon { width: 34px; height: 34px; font-size: 14px; border-radius: 10px; }
+  .stat-card h3 { font-size: 16px; }
   .charts-grid { grid-template-columns: 1fr; }
-  .form-pad { padding: 16px; }
+  .form-pad { padding: 14px; }
   .form-row-2, .form-row-3, .form-row-4 { grid-template-columns: 1fr; }
   .checkin-cta-group { width: 100%; }
-  .checkin-cta-group > button { width: 100%; min-height: 46px; }
+  .checkin-cta-group > button { width: 100%; min-height: 44px; }
   .search-box { width: 100%; }
-  .toolbar { padding: 12px 14px; }
+  .mode-switcher { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .mode-tab { justify-content: center; padding: 7px 6px; font-size: 12px; }
+  .toolbar { padding: 10px 12px; gap: 8px; }
   .toolbar-actions { width: 100%; }
-  .toolbar-actions > button { flex: 1 1 calc(50% - 4px); min-height: 42px; font-size: 12px; padding: 8px 10px; }
+  .toolbar-actions > button { flex: 1 1 calc(50% - 4px); min-height: 38px; font-size: 11.5px; padding: 7px 8px; }
   .live-clock-pill { display: none; }
   input, select, textarea { font-size: 16px; }
   .toast { left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); max-width: none; }
