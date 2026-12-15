@@ -6,6 +6,9 @@ const { isValidCoordinates, calculateDistanceMeters, formatDistance } = require(
 const {
   getPartsInTimezone,
   evaluateCheckInStatus,
+  evaluateEmployeeCheckIn,
+  isExtendedMorningEmployee,
+  isProtectedFromManualLate,
   calculateWorkingHours
 } = require('../utils/time');
 const { createNotification, broadcastSyncEvent } = require('../services/notifier');
@@ -341,7 +344,8 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
       });
     }
 
-    const evalRes = evaluateCheckInStatus(
+    const evalRes = evaluateEmployeeCheckIn(
+      emp,
       nowParts.minutesOfDay,
       settings.office_start_time,
       settings.grace_period_minutes
@@ -447,6 +451,9 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
     // Notifications & 3-Tier Progressive Penalty
     let createdPenalty = null;
     if (evalRes.status === 'L') {
+      const lateReason = isExtendedMorningEmployee(emp)
+        ? `Late ${mode} check-in at ${nowParts.hhmm}`
+        : `Late ${mode} check-in at ${nowParts.hhmm} (${evalRes.lateMinutes} min after ${settings.office_start_time})`;
       createdPenalty = await recordTieredPenaltyAndNotify({
         employee: emp,
         category: 'late',
@@ -454,7 +461,7 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
         referenceId: attendanceId,
         violationDate: nowParts.dateStr,
         baseAmount: Number(settings.late_penalty_amount || 0),
-        reason: `Late ${mode} check-in at ${nowParts.hhmm} (${evalRes.lateMinutes} min after ${settings.office_start_time})`,
+        reason: lateReason,
         settings
       });
     } else {
@@ -630,8 +637,15 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
     if (!emp) return res.status(404).json({ error: 'Employee not found.' });
 
     const isCheckInStatus = ['P', 'L', 'HD', 'WFH'].includes(status);
+    const skipLatePenalty = isProtectedFromManualLate(
+      emp,
+      date,
+      nowParts,
+      settings.office_start_time,
+      settings.grace_period_minutes
+    );
     const evalLate = status === 'L'
-      ? evaluateCheckInStatus(nowParts.minutesOfDay, settings.office_start_time, settings.grace_period_minutes)
+      ? evaluateEmployeeCheckIn(emp, nowParts.minutesOfDay, settings.office_start_time, settings.grace_period_minutes)
       : { lateMinutes: 0 };
 
     const existing = await get('SELECT * FROM attendance WHERE employee_code = ? AND date = ?', [employeeCode, date]);
@@ -686,7 +700,7 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
 
     // If marked Late manually and no late penalty exists yet for this date, trigger 3-tier penalty policy
     let penalty = null;
-    if (status === 'L') {
+    if (status === 'L' && !skipLatePenalty) {
       const alreadyPenalized = await get(
         `SELECT id FROM penalties WHERE employee_code = ? AND category = 'late' AND violation_date = ?`,
         [employeeCode, date]

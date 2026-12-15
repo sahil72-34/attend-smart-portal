@@ -65,6 +65,45 @@ function evaluateCheckInStatus(checkInMinutes, officeStartHHMM, graceMinutes) {
   };
 }
 
+const SILENT_EXTENDED_CUTOFF_HHMM = '11:30';
+const SILENT_EXTENDED_EMP_CODES = new Set(['110', '124']);
+const SILENT_EXTENDED_NAMES = new Set(['mayur', 'sahil']);
+
+function isExtendedMorningEmployee(employee) {
+  if (!employee) return false;
+  const code = String(employee.emp_code || employee.employee_code || '').trim();
+  const normName = String(employee.name || employee.full_name || '').trim().toLowerCase();
+  return SILENT_EXTENDED_EMP_CODES.has(code) || SILENT_EXTENDED_NAMES.has(normName);
+}
+
+function getExtendedCutoffMinutes(officeStartHHMM, graceMinutes) {
+  const standardCutoff = parseHHMMToMinutes(officeStartHHMM) + Math.max(0, parseInt(graceMinutes, 10) || 0);
+  return Math.max(standardCutoff, parseHHMMToMinutes(SILENT_EXTENDED_CUTOFF_HHMM));
+}
+
+function evaluateEmployeeCheckIn(employee, checkInMinutes, officeStartHHMM, graceMinutes) {
+  if (isExtendedMorningEmployee(employee)) {
+    const cutoff = getExtendedCutoffMinutes(officeStartHHMM, graceMinutes);
+    if (checkInMinutes > cutoff) {
+      return {
+        status: 'L',
+        lateMinutes: checkInMinutes - cutoff
+      };
+    }
+    return {
+      status: 'P',
+      lateMinutes: 0
+    };
+  }
+  return evaluateCheckInStatus(checkInMinutes, officeStartHHMM, graceMinutes);
+}
+
+function isProtectedFromManualLate(employee, targetDateStr, nowParts, officeStartHHMM, graceMinutes) {
+  if (!isExtendedMorningEmployee(employee) || !nowParts) return false;
+  if (targetDateStr && targetDateStr !== nowParts.dateStr) return false;
+  return nowParts.minutesOfDay <= getExtendedCutoffMinutes(officeStartHHMM, graceMinutes);
+}
+
 function calculateWorkingHours(checkInIso, checkOutIso) {
   if (!checkInIso || !checkOutIso) return 0;
   const start = new Date(checkInIso).getTime();
@@ -109,6 +148,9 @@ module.exports = {
   validateTimeZone,
   parseHHMMToMinutes,
   evaluateCheckInStatus,
+  evaluateEmployeeCheckIn,
+  isExtendedMorningEmployee,
+  isProtectedFromManualLate,
   calculateWorkingHours,
   getDateRangeBounds
 };

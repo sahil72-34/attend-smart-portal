@@ -4,7 +4,7 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { createNotification, buildWhatsAppLink, broadcastSyncEvent } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
-const { getPartsInTimezone } = require('../utils/time');
+const { getPartsInTimezone, isProtectedFromManualLate } = require('../utils/time');
 
 const router = express.Router();
 
@@ -83,13 +83,21 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'hr'), async 
     const amount = Math.max(0, Number(req.body.amount || 0));
     const reason = String(req.body.reason || '').trim();
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
-    const violationDate = String(req.body.violation_date || getPartsInTimezone(new Date(), settings?.timezone).dateStr);
+    const nowParts = getPartsInTimezone(new Date(), settings?.timezone);
+    const violationDate = String(req.body.violation_date || nowParts.dateStr);
 
     if (!empCode || !reason) {
       return res.status(400).json({ error: 'Employee ID and reason are required.' });
     }
     const emp = await get('SELECT * FROM employees WHERE emp_code = ?', [empCode]);
     if (!emp) return res.status(404).json({ error: 'Employee not found.' });
+
+    if (
+      category === 'late' &&
+      isProtectedFromManualLate(emp, violationDate, nowParts, settings?.office_start_time, settings?.grace_period_minutes)
+    ) {
+      return res.status(400).json({ error: 'Late penalty cannot be applied before shift late cutoff.' });
+    }
 
     const penalty = await recordTieredPenaltyAndNotify({
       employee: emp,
@@ -282,13 +290,21 @@ router.post('/quick-whatsapp', authenticate, requireRole('admin', 'super_admin',
       : 'late';
     const forcePenalty = req.body.mode === 'force_penalty';
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
-    const violationDate = String(req.body.violation_date || getPartsInTimezone(new Date(), settings?.timezone).dateStr);
+    const nowParts = getPartsInTimezone(new Date(), settings?.timezone);
+    const violationDate = String(req.body.violation_date || nowParts.dateStr);
 
     if (!empCode) {
       return res.status(400).json({ error: 'Please select an employee first.' });
     }
     const emp = await get('SELECT * FROM employees WHERE emp_code = ? AND is_active = 1', [empCode]);
     if (!emp) return res.status(404).json({ error: 'Active employee not found.' });
+
+    if (
+      category === 'late' &&
+      isProtectedFromManualLate(emp, violationDate, nowParts, settings?.office_start_time, settings?.grace_period_minutes)
+    ) {
+      return res.status(400).json({ error: 'Late notice cannot be sent before shift late cutoff.' });
+    }
 
     const defaultAmt = category === 'late'
       ? Number(settings?.late_penalty_amount || 200)

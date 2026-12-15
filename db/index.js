@@ -54,9 +54,14 @@ function initConnection() {
       pgPool = new Pool({
         connectionString: sanitizePgConnectionString(POSTGRES_CONN_STR),
         ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+        keepAlive: true,
         max: process.env.VERCEL ? 5 : 15,
         idleTimeoutMillis: 20000,
         connectionTimeoutMillis: 10000
+      });
+      // Prevent idle Supabase/PG socket resets (ECONNRESET) from crashing the Node process
+      pgPool.on('error', (err) => {
+        console.warn('[PG Pool Idle Error]', err.message);
       });
     }
     return { driver: 'postgres', pool: pgPool };

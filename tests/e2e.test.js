@@ -761,3 +761,25 @@ test('12. IPv6 /64 Wi-Fi CIDR matching and 1-click authorize-current-ip endpoint
   assert.equal(authV4Subnet.data.rule, '198.51.100.0/24');
   assert.equal(authV4Subnet.data.network.isAuthorizedNetwork, true);
 });
+
+test('13. Silent 11:30 late threshold for Sahil & Mayur without exposing special flag', async () => {
+  const { evaluateEmployeeCheckIn, isProtectedFromManualLate } = require('../utils/time');
+  const sahilEmp = { emp_code: '124', name: 'Sahil' };
+  const mayurEmp = { emp_code: '110', name: 'Mayur' };
+  const otherEmp = { emp_code: '129', name: 'Dishant' };
+
+  // Office starts at 10:45 with 0 grace -> Dishant is Late at 11:00, Sahil & Mayur are Present until 11:30
+  assert.equal(evaluateEmployeeCheckIn(otherEmp, 11 * 60, '10:45', 0).status, 'L');
+  assert.equal(evaluateEmployeeCheckIn(sahilEmp, 11 * 60, '10:45', 0).status, 'P');
+  assert.equal(evaluateEmployeeCheckIn(mayurEmp, 11 * 60 + 30, '10:45', 0).status, 'P');
+  assert.equal(evaluateEmployeeCheckIn(sahilEmp, 11 * 60 + 31, '10:45', 0).status, 'L');
+  assert.equal(evaluateEmployeeCheckIn(mayurEmp, 11 * 60 + 35, '10:45', 0).status, 'L');
+
+  // Manual late penalty protection before 11:30 only for Sahil & Mayur
+  const at1115 = { dateStr: '2026-12-15', minutesOfDay: 11 * 60 + 15 };
+  const at1131 = { dateStr: '2026-12-15', minutesOfDay: 11 * 60 + 31 };
+  assert.equal(isProtectedFromManualLate(sahilEmp, '2026-12-15', at1115, '10:45', 10), true);
+  assert.equal(isProtectedFromManualLate(mayurEmp, '2026-12-15', at1115, '10:45', 10), true);
+  assert.equal(isProtectedFromManualLate(otherEmp, '2026-12-15', at1115, '10:45', 10), false);
+  assert.equal(isProtectedFromManualLate(sahilEmp, '2026-12-15', at1131, '10:45', 10), false);
+});
