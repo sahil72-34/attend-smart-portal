@@ -208,10 +208,16 @@
     const remoteBadge = t.is_remote_task
       ? `<span class="badge badge-purple"><i class="fa-solid fa-laptop-code"></i> Remote</span>`
       : '';
+    const windowBadge = t.upload_window_hours > 0
+      ? `<span class="badge ${t.upload_window_expired ? 'badge-amber' : 'badge-muted'}"><i class="fa-solid fa-hourglass-end"></i> ${t.upload_window_hours}h Lock${t.upload_window_expired ? ' Expired' : ''}</span>`
+      : '';
+    const lockBadge = t.effective_upload_locked
+      ? `<span class="badge badge-red"><i class="fa-solid fa-lock"></i> Upload Locked (${t.late_task_strikes || 0}/2 Used)</span>`
+      : (t.late_task_strikes > 0 ? `<span class="badge badge-amber">Late Strikes: ${t.late_task_strikes}/2</span>` : '');
     const flagged = t.status === 'flagged' || t.latest_ai_status === 'flagged';
 
     return `
-      <div class="ai-task-card ${flagged ? 'flagged' : ''}">
+      <div class="ai-task-card ${flagged || t.effective_upload_locked ? 'flagged' : ''}">
         <div class="ai-task-top">
           <div>
             <div class="muted-sm">${esc(t.task_code)} &bull; ${esc(t.department)}${t.project_name ? ` &bull; ${esc(t.project_name)}` : ''}</div>
@@ -223,9 +229,12 @@
           ${formatPriorityBadge(t.priority)}
           ${remoteBadge}
           ${delayedBadge}
+          ${windowBadge}
+          ${lockBadge}
           ${scoreBadge}
           <span class="skill-chip">${esc(t.required_skill || t.department)}</span>
         </div>
+        ${t.effective_upload_locked ? `<div class="muted-sm" style="color:#f87171;"><strong><i class="fa-solid fa-ban"></i> Locked after ${t.upload_window_hours || 24}h window:</strong> Max 2 late chances exceeded (3rd late attempt blocked &amp; email alert sent).</div>` : ''}
         <div class="muted-sm">
           Assignee: ${empLinkHtml(t.assigned_to_code, t.assigned_to_name)} (#${esc(t.assigned_to_code)})
           &bull; Deadline: <strong>${esc(String(t.deadline_at || '').slice(0, 16).replace('T', ' '))}</strong>
@@ -241,12 +250,20 @@
           <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${t.id})">
             <i class="fa-solid fa-magnifying-glass-chart"></i> ${isManagerRole(state.user?.role) && !employeeMode ? 'Inspect & Review' : 'Details & AI'}
           </button>
-          ${t.status !== 'approved' ? `
+          ${t.status !== 'approved' && !t.effective_upload_locked ? `
             <button type="button" class="btn-outline-sm" onclick="openTaskProgressModal(${t.id})">
               <i class="fa-solid fa-sliders"></i> Progress
             </button>
             <button type="button" class="btn-primary" style="padding:6px 10px;font-size:12px;" onclick="openSubmitWorkModal(${t.id})">
               <i class="fa-solid fa-upload"></i> Submit Work
+            </button>` : ''}
+          ${t.effective_upload_locked && isEmployeeRole(state.user?.role) ? `
+            <button type="button" class="btn-outline-sm" disabled title="Locked after 3rd late strike">
+              <i class="fa-solid fa-lock"></i> Locked
+            </button>` : ''}
+          ${isManagerRole(state.user?.role) && !employeeMode && t.effective_upload_locked ? `
+            <button type="button" class="btn-amber-sm" onclick="unlockTaskUpload(${t.id})">
+              <i class="fa-solid fa-unlock"></i> Unlock Upload
             </button>` : ''}
           ${isManagerRole(state.user?.role) && !employeeMode && t.status !== 'approved' ? `
             <button type="button" class="btn-outline-sm" onclick="openReassignTaskModal(${t.id})">
@@ -359,6 +376,7 @@
         evaluation_criteria: document.getElementById('tskCriteria').value.trim(),
         priority: document.getElementById('tskPriority').value,
         expected_hours: Number(document.getElementById('tskExpectedHours').value || 4),
+        upload_window_hours: Number(document.getElementById('tskUploadWindowHours')?.value ?? 24),
         deadline_at: deadlineRaw ? new Date(deadlineRaw).toISOString() : undefined,
         github_repo_url: document.getElementById('tskGithubUrl').value.trim(),
         is_remote_task: document.getElementById('tskRemoteFlag').checked,
@@ -822,16 +840,31 @@
         }
       );
       showToast(
-        res.verification?.ai_flag_triggered
-          ? `Uploaded! AI Flagged (>30% AI signal) — Score ${res.verification.total_score}/100.`
-          : `Uploaded & AI Verified cleanly (${res.verification?.total_score || 0}/100)!`,
-        4500
+        res.late_upload_warning
+          ? res.late_upload_warning.message
+          : (res.verification?.ai_flag_triggered
+            ? `Uploaded! AI Flagged (>30% AI signal) — Score ${res.verification.total_score}/100.`
+            : `Uploaded & AI Verified cleanly (${res.verification?.total_score || 0}/100)!`),
+        5500
       );
       await loadActiveTabData();
       await refreshNotifications();
       await window.openTaskDetailModal(taskId);
     } catch (err) {
       if (btn) btn.disabled = false;
+      showToast(err.message, 5000);
+    }
+  };
+
+  window.unlockTaskUpload = async function (taskId) {
+    try {
+      await api(`/api/tasks/${taskId}/unlock`, {
+        method: 'PATCH',
+        body: { extend_hours: 24, reset_strikes: false }
+      });
+      showToast('Task upload unlocked (+24h window) & employee notified!');
+      await loadActiveTabData();
+    } catch (err) {
       showToast(err.message);
     }
   };

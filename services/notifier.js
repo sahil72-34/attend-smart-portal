@@ -66,8 +66,32 @@ async function dispatchExternalChannels(notification, settings, options = {}) {
   let whatsappStatus = 'disabled';
   const companyWa = (settings && settings.company_whatsapp_number) || '9104630598';
 
-  if (settings && Number(settings.email_enabled)) {
-    emailStatus = process.env.SMTP_HOST ? 'queued' : 'ready_needs_smtp_env';
+  if (settings && Number(settings.email_enabled) || options.sendEmail) {
+    const toEmail = String(options.recipientEmail || '').trim();
+    const subject = String(options.emailSubject || notification.title || 'TEJASKP AI Notification');
+    const textBody = String(options.emailText || notification.message || '');
+    if (process.env.RESEND_API_KEY && toEmail) {
+      emailStatus = 'sent_resend';
+      fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: process.env.EMAIL_FROM || 'TEJASKP AI <alerts@tejaskp.ai>',
+          to: [toEmail],
+          subject,
+          text: textBody
+        })
+      }).catch(() => {});
+    } else if (process.env.SMTP_HOST) {
+      emailStatus = 'queued';
+    } else if (options.sendEmail) {
+      emailStatus = toEmail ? `alert_logged_${toEmail}` : 'alert_logged_email';
+    } else {
+      emailStatus = 'ready_needs_smtp_env';
+    }
   }
 
   if (settings && Number(settings.whatsapp_enabled)) {
@@ -128,7 +152,11 @@ async function createNotification({
   severity = 'info',
   sendWhatsApp = false,
   recipientPhone = '',
-  whatsappText = ''
+  whatsappText = '',
+  sendEmail = false,
+  recipientEmail = '',
+  emailSubject = '',
+  emailText = ''
 }) {
   const settings = await get(
     'SELECT email_enabled, whatsapp_enabled, webhook_url, company_whatsapp_number FROM office_settings WHERE id = 1'
@@ -139,7 +167,11 @@ async function createNotification({
   const { emailStatus, whatsappStatus } = await dispatchExternalChannels(tempRecord, settings, {
     sendWhatsApp,
     recipientPhone,
-    whatsappText
+    whatsappText,
+    sendEmail,
+    recipientEmail,
+    emailSubject,
+    emailText
   });
 
   const res = await insert(

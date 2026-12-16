@@ -1140,3 +1140,104 @@ test('15. GPS geofencing attendance (GREEN/RED/YELLOW/ORANGE/GREY), home locatio
   assert.equal(auditLogs.status, 200);
   assert.ok(auditLogs.data.logs.length >= 1);
 });
+
+test('16. Online daily task 24h/42h upload window lock, 2 late submission chances, 3rd strike hard lock, mail alert & Admin unlock', async () => {
+  const manager = await loginAs('manager', 'Manager@123');
+  const dishant = await loginAs('dishant', 'dishant@1234');
+  const pastIso = new Date(Date.now() - 2 * 3600000).toISOString();
+
+  // Create 24h-window & 42h-window expired daily tasks for Dishant (129)
+  const t1 = await reqJson('/api/tasks', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      title: 'Daily Task #1 (24h Expired)',
+      department: 'Web Development',
+      upload_window_hours: 24,
+      upload_expires_at: pastIso,
+      assigned_to_code: '129',
+      is_remote_task: true
+    }
+  });
+  assert.equal(t1.status, 201);
+  assert.equal(t1.data.tasks[0].upload_window_hours, 24);
+
+  const t2 = await reqJson('/api/tasks', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      title: 'Daily Task #2 (42h Expired)',
+      department: 'Web Development',
+      upload_window_hours: 42,
+      upload_expires_at: pastIso,
+      assigned_to_code: '129',
+      is_remote_task: true
+    }
+  });
+  assert.equal(t2.status, 201);
+  assert.equal(t2.data.tasks[0].upload_window_hours, 42);
+
+  const t3 = await reqJson('/api/tasks', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      title: 'Daily Task #3 (3rd Strike Locked)',
+      department: 'Web Development',
+      upload_window_hours: 24,
+      upload_expires_at: pastIso,
+      assigned_to_code: '129',
+      is_remote_task: true
+    }
+  });
+  assert.equal(t3.status, 201);
+
+  // Strike 1: allowed late chance 1/2 with warning + mail alert
+  const s1 = await reqJson(`/api/tasks/${t1.data.tasks[0].id}/submit`, {
+    method: 'POST',
+    cookie: dishant.cookie,
+    body: { deliverable_summary: 'Completed UI fix late on 1st warning.' }
+  });
+  assert.equal(s1.status, 201);
+  assert.equal(s1.data.late_upload_warning.strike, 1);
+  assert.equal(s1.data.late_upload_warning.chances_remaining, 1);
+
+  // Strike 2: allowed final late chance 2/2 with final warning
+  const s2 = await reqJson(`/api/tasks/${t2.data.tasks[0].id}/submit`, {
+    method: 'POST',
+    cookie: dishant.cookie,
+    body: { deliverable_summary: 'Completed module late on 2nd final warning.' }
+  });
+  assert.equal(s2.status, 201);
+  assert.equal(s2.data.late_upload_warning.strike, 2);
+  assert.equal(s2.data.late_upload_warning.chances_remaining, 0);
+
+  // Strike 3: 3rd late attempt is HARD LOCKED (HTTP 403 + mail alert to Admin)
+  const s3 = await reqJson(`/api/tasks/${t3.data.tasks[0].id}/submit`, {
+    method: 'POST',
+    cookie: dishant.cookie,
+    body: { deliverable_summary: 'Trying 3rd late upload past 24h.' }
+  });
+  assert.equal(s3.status, 403);
+  assert.equal(s3.data.code, 'TASK_UPLOAD_LOCKED');
+  assert.equal(s3.data.email_notified, true);
+
+  // Verify notification & email_status alert recorded for Admin/Manager
+  const mgrNotifs = await reqJson('/api/notifications', { cookie: manager.cookie });
+  assert.ok(mgrNotifs.data.notifications.some((n) => n.type === 'task_late_upload_blocked' && n.email_status && !n.email_status.includes('disabled')));
+
+  // Admin/Manager unlocks Task #3 -> Dishant can upload cleanly
+  const unlock = await reqJson(`/api/tasks/${t3.data.tasks[0].id}/unlock`, {
+    method: 'PATCH',
+    cookie: manager.cookie,
+    body: { extend_hours: 24, reset_strikes: false }
+  });
+  assert.equal(unlock.status, 200);
+  assert.equal(unlock.data.task.effective_upload_locked, false);
+
+  const s3Unlocked = await reqJson(`/api/tasks/${t3.data.tasks[0].id}/submit`, {
+    method: 'POST',
+    cookie: dishant.cookie,
+    body: { deliverable_summary: 'Uploaded cleanly after Admin extended window by 24h.' }
+  });
+  assert.equal(s3Unlocked.status, 201);
+});

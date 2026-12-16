@@ -5,7 +5,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{index.html,style.css,script.js,ai-workspace.js,gps-portal.js,manifest.json,sw.js,icons/**}"
+      "includeFiles": "{index.html,style.css,script.js,ai-workspace.js,gps-portal.js,manifest.json,sw.js,icons/**,android-builds/*.apk}"
     }
   },
   "rewrites": [

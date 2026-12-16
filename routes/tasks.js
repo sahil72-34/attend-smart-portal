@@ -31,18 +31,30 @@ function safeJsonArray(raw, fallback = []) {
   }
 }
 
-function hydrateTask(row) {
+function hydrateTask(row, empStrikes = 0) {
   if (!row) return null;
   const deadlineMs = Date.parse(row.deadline_at || '');
   const nowMs = Date.now();
   const isTerminal = ['approved', 'cancelled'].includes(row.status);
   const autoDelayed = !isTerminal && !row.actual_completed_at && Number.isFinite(deadlineMs) && nowMs > deadlineMs;
+  const expMs = Date.parse(row.upload_expires_at || '');
+  const unlockedMs = Date.parse(row.unlocked_at || '');
+  const unlockedAfterExp = Number.isFinite(unlockedMs) && (!Number.isFinite(expMs) || unlockedMs >= expMs);
+  const uploadWindowExpired = !isTerminal && Number.isFinite(expMs) && nowMs > expMs && !unlockedAfterExp;
+  const hardLocked = Boolean(Number(row.is_upload_locked));
+  const effectiveUploadLocked = !isTerminal && (hardLocked || (uploadWindowExpired && Number(empStrikes || 0) >= 2));
+
   return {
     ...row,
     evaluation_criteria: safeJsonArray(row.evaluation_criteria_json),
     is_remote_task: Boolean(Number(row.is_remote_task)),
     is_delayed: Boolean(Number(row.is_delayed) || autoDelayed),
-    has_reference_file: Boolean(row.reference_file_name)
+    has_reference_file: Boolean(row.reference_file_name),
+    upload_window_hours: Number(row.upload_window_hours ?? 24),
+    upload_window_expired: uploadWindowExpired,
+    is_upload_locked: hardLocked,
+    effective_upload_locked: effectiveUploadLocked,
+    late_task_strikes: Number(empStrikes || 0)
   };
 }
 
@@ -175,8 +187,9 @@ router.get('/my-dashboard', authenticate, async (req, res) => {
     ]);
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const empStrikes = Number(employee?.late_task_strikes || 0);
     const tasks = rawTasks.map((t) => {
-      const h = hydrateTask(t);
+      const h = hydrateTask(t, empStrikes);
       const prj = t.project_id ? projectMap.get(t.project_id) : null;
       return { ...h, project_name: prj ? prj.name : '' };
     });
@@ -197,6 +210,9 @@ router.get('/my-dashboard', authenticate, async (req, res) => {
       rejected: tasks.filter((t) => ['rejected', 'needs_revision'].includes(t.status)).length,
       overdue: tasks.filter((t) => t.is_delayed && t.status !== 'approved').length,
       flagged: tasks.filter((t) => t.latest_ai_status === 'flagged' || t.status === 'flagged').length,
+      locked: tasks.filter((t) => t.effective_upload_locked).length,
+      late_task_strikes: empStrikes,
+      max_late_task_chances: 2,
       performance_score: employee ? Number(employee.performance_score ?? 100) : 100,
       ai_trust_score: employee ? Number(employee.ai_trust_score ?? 100) : 100
     };
@@ -474,7 +490,7 @@ router.get('/', authenticate, async (req, res) => {
     const remoteOnly = req.query.is_remote_task === '1' || req.query.is_remote_task === 'true';
     const q = String(req.query.q || '').trim().toLowerCase();
 
-    const [rawTasks, projects] = await Promise.all([
+    const [rawTasks, projects, empStrikesRows] = await Promise.all([
       all(
         `SELECT t.id, t.task_code, t.project_id, t.department, t.required_skill, t.title, t.description,
                 t.instructions, t.expected_output, t.evaluation_criteria_json, t.reference_file_name,
@@ -482,19 +498,22 @@ router.get('/', authenticate, async (req, res) => {
                 t.expected_hours, t.deadline_at, t.progress_pct, t.time_spent_minutes, t.actual_completed_at,
                 t.is_delayed, t.delay_reason, t.is_remote_task, t.github_repo_url, t.milestone_name,
                 t.status, t.latest_score, t.latest_ai_status, t.reassigned_from_code, t.reassigned_reason,
-                t.created_at, t.updated_at
+                t.upload_window_hours, t.upload_expires_at, t.is_upload_locked, t.upload_locked_reason,
+                t.unlocked_by, t.unlocked_at, t.created_at, t.updated_at
          FROM tasks t ORDER BY t.id DESC`
       ),
-      all('SELECT id, name, code FROM projects')
+      all('SELECT id, name, code FROM projects'),
+      all('SELECT emp_code, late_task_strikes FROM employees')
     ]);
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const strikesMap = new Map(empStrikesRows.map((e) => [e.emp_code, Number(e.late_task_strikes || 0)]));
     const isEmp = isEmployeeRole(req.user.role);
     const myCode = req.user.employee_code || '__none__';
 
     const filtered = rawTasks
       .map((t) => {
-        const h = hydrateTask(t);
+        const h = hydrateTask(t, strikesMap.get(t.assigned_to_code) || 0);
         const prj = t.project_id ? projectMap.get(t.project_id) : null;
         return { ...h, project_name: prj ? prj.name : '' };
       })
@@ -625,6 +644,9 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'manager', 'h
     const priority = ['low', 'medium', 'high', 'urgent'].includes(req.body.priority) ? req.body.priority : 'medium';
     const projectId = req.body.project_id ? Number(req.body.project_id) : null;
     const expectedHours = Math.max(0.5, Number(req.body.expected_hours || 4));
+    const uploadWindowHours = req.body.upload_window_hours !== undefined && req.body.upload_window_hours !== ''
+      ? Math.max(0, Number(req.body.upload_window_hours))
+      : 24;
     const milestoneName = String(req.body.milestone_name || '').trim();
     const githubRepoUrl = String(req.body.github_repo_url || '').trim();
     const isRemoteTask = req.body.is_remote_task ? 1 : 0;
@@ -647,6 +669,9 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'manager', 'h
     const deadlineAt = req.body.deadline_at
       ? String(req.body.deadline_at).trim()
       : new Date(now.getTime() + expectedHours * 3600000).toISOString();
+    const uploadExpiresAt = req.body.upload_expires_at
+      ? String(req.body.upload_expires_at).trim()
+      : (uploadWindowHours > 0 ? new Date(now.getTime() + uploadWindowHours * 3600000).toISOString() : null);
 
     let assignees = [];
     if (Array.isArray(req.body.assigned_to_codes) && req.body.assigned_to_codes.length) {
@@ -691,14 +716,15 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'manager', 'h
           task_code, project_id, department, required_skill, title, description, instructions,
           expected_output, evaluation_criteria_json, reference_file_name, reference_file_data,
           priority, assigned_to_code, assigned_to_name, assigned_by, assigned_at, expected_hours,
-          deadline_at, progress_pct, time_spent_minutes, is_remote_task, github_repo_url,
-          milestone_name, status, latest_ai_status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 'pending', 'not_submitted', ?, ?)`,
+          deadline_at, upload_window_hours, upload_expires_at, is_upload_locked, progress_pct,
+          time_spent_minutes, is_remote_task, github_repo_url, milestone_name, status, latest_ai_status,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, 'pending', 'not_submitted', ?, ?)`,
         [
           taskCode, projectId, department, requiredSkill, title, description, instructions,
           expectedOutput, JSON.stringify(criteria), refFileName, refFileData,
           priority, emp.emp_code, emp.name, req.user.username, nowIso, expectedHours,
-          deadlineAt, remoteFlag, githubRepoUrl, milestoneName, nowIso, nowIso
+          deadlineAt, uploadWindowHours, uploadExpiresAt, remoteFlag, githubRepoUrl, milestoneName, nowIso, nowIso
         ]
       );
 
@@ -860,6 +886,108 @@ router.post('/:id/submit', authenticate, async (req, res) => {
     }
     if (task.status === 'approved') {
       return res.status(409).json({ error: 'This task is already approved. Duplicate submissions are blocked.' });
+    }
+
+    // 24h / 42h Upload Lock & 3-Strike Late Submission Policy (2 allowed late chances -> 3rd late attempt locks upload + mail alert)
+    const empRow = await get('SELECT emp_code, name, email, late_task_strikes FROM employees WHERE emp_code = ?', [task.assigned_to_code]);
+    const nowMs = Date.now();
+    const expMs = Date.parse(task.upload_expires_at || '');
+    const unlockedMs = Date.parse(task.unlocked_at || '');
+    const unlockedAfterExp = Number.isFinite(unlockedMs) && (!Number.isFinite(expMs) || unlockedMs >= expMs);
+    const windowExpired = Number.isFinite(expMs) && nowMs > expMs && !unlockedAfterExp;
+    const isTaskLocked = Boolean(Number(task.is_upload_locked)) && !unlockedAfterExp;
+    const enforcePolicy = isEmployeeRole(req.user.role);
+    let lateUploadWarning = null;
+
+    if (enforcePolicy && (isTaskLocked || windowExpired)) {
+      const currentStrikes = Number(empRow?.late_task_strikes || 0);
+      const nextStrike = currentStrikes + 1;
+      const windowHours = Number(task.upload_window_hours || 24);
+      const nowIsoCheck = new Date().toISOString();
+
+      await run('UPDATE employees SET late_task_strikes = ? WHERE emp_code = ?', [nextStrike, task.assigned_to_code]);
+
+      if (isTaskLocked || currentStrikes >= 2) {
+        const lockMsg = `Task upload LOCKED: "${task.title}" exceeded the ${windowHours}h upload window and your 2 late chances are exhausted (3rd late attempt). Mail & Admin alert sent.`;
+        await run(
+          'UPDATE tasks SET is_upload_locked = 1, upload_locked_reason = ?, updated_at = ? WHERE id = ?',
+          [`Blocked on Strike #${nextStrike} after ${windowHours}h deadline`, nowIsoCheck, taskId]
+        );
+        await createNotification({
+          employeeCode: task.assigned_to_code,
+          type: 'task_upload_locked',
+          title: `Upload LOCKED (${windowHours}h Limit): ${task.title}`,
+          message: lockMsg,
+          severity: 'danger',
+          sendEmail: true,
+          recipientEmail: empRow?.email || '',
+          emailSubject: `TEJASKP AI: Task Upload Locked (${task.task_code})`,
+          emailText: lockMsg
+        });
+        await createNotification({
+          targetRole: 'admin',
+          employeeCode: task.assigned_to_code,
+          type: 'task_late_upload_blocked',
+          title: `Late Task Upload BLOCKED (3rd Strike): ${task.assigned_to_name}`,
+          message: `${task.assigned_to_name} (${task.assigned_to_code}) attempted to upload "${task.title}" late after ${windowHours}h (Strike #${nextStrike}). Upload has been locked.`,
+          severity: 'danger',
+          sendEmail: true,
+          emailSubject: `Alert: ${task.assigned_to_name} tried late upload (Strike #${nextStrike})`,
+          emailText: `${task.assigned_to_name} (${task.assigned_to_code}) attempted a 3rd late upload on task ${task.task_code} after ${windowHours}h and was blocked.`
+        });
+        await logAudit({
+          req,
+          action: 'TASK_UPLOAD_LOCKED_3RD_LATE',
+          entityType: 'task',
+          entityId: taskId,
+          details: { employee_code: task.assigned_to_code, strike: nextStrike, windowHours }
+        });
+        broadcastSyncEvent('tasks_updated', { taskId });
+        return res.status(403).json({
+          error: lockMsg,
+          code: 'TASK_UPLOAD_LOCKED',
+          strike: nextStrike,
+          max_chances: 2,
+          email_notified: true
+        });
+      }
+
+      // Chances 1 & 2 allowed with explicit warning + Admin email/alert
+      const chancesLeft = Math.max(0, 2 - nextStrike);
+      const warnMsg = nextStrike === 1
+        ? `Late Upload Warning (Chance 1 of 2 used): Uploaded after ${windowHours}h window. Only 1 late chance left — 3rd late attempt will lock uploads.`
+        : `FINAL Late Upload Warning (Chance 2 of 2 used): Uploaded after ${windowHours}h window. Next late attempt (3rd time) will lock your upload!`;
+
+      lateUploadWarning = {
+        strike: nextStrike,
+        max_chances: 2,
+        chances_remaining: chancesLeft,
+        message: warnMsg,
+        email_notified: true
+      };
+
+      await createNotification({
+        employeeCode: task.assigned_to_code,
+        type: 'task_late_upload_warning',
+        title: `Late Task Upload Warning (${nextStrike}/2): ${task.title}`,
+        message: warnMsg,
+        severity: 'warning',
+        sendEmail: true,
+        recipientEmail: empRow?.email || '',
+        emailSubject: `TEJASKP AI Late Upload Warning (${nextStrike}/2) - ${task.task_code}`,
+        emailText: warnMsg
+      });
+      await createNotification({
+        targetRole: 'admin',
+        employeeCode: task.assigned_to_code,
+        type: 'task_late_upload_attempt',
+        title: `Late Upload Alert (${nextStrike}/2): ${task.assigned_to_name}`,
+        message: `${task.assigned_to_name} (${task.assigned_to_code}) is trying late submission on "${task.title}" after ${windowHours}h (${chancesLeft} late chance remaining).`,
+        severity: 'warning',
+        sendEmail: true,
+        emailSubject: `Alert: ${task.assigned_to_name} submitted task late (${nextStrike}/2)`,
+        emailText: `${task.assigned_to_name} (${task.assigned_to_code}) submitted "${task.title}" after the ${windowHours}h limit (Strike ${nextStrike}/2).`
+      });
     }
 
     const deliverableSummary = String(req.body.deliverable_summary || '').trim();
@@ -1043,9 +1171,10 @@ router.post('/:id/submit', authenticate, async (req, res) => {
     ]);
 
     res.status(201).json({
-      task: hydrateTask(updatedTask),
+      task: hydrateTask(updatedTask, Number(empRow?.late_task_strikes || 0) + (lateUploadWarning ? 1 : 0)),
       submission_id: submissionId,
-      verification: hydrateVerification(verification)
+      verification: hydrateVerification(verification),
+      late_upload_warning: lateUploadWarning
     });
   } catch (err) {
     console.error('[Submit Task Error]', err);
@@ -1136,6 +1265,58 @@ router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin', 'm
   } catch (err) {
     console.error('[Review Task Error]', err);
     res.status(500).json({ error: 'Failed to submit review decision.' });
+  }
+});
+
+router.patch('/:id/unlock', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const extendHours = Math.max(1, Math.min(168, Number(req.body.extend_hours || 24)));
+    const resetStrikes = Boolean(req.body.reset_strikes);
+    const task = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    if (!task) return res.status(404).json({ error: 'Task not found.' });
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const newExpiresAt = new Date(now.getTime() + extendHours * 3600000).toISOString();
+
+    await run(
+      `UPDATE tasks
+       SET is_upload_locked = 0, upload_locked_reason = '', upload_expires_at = ?,
+           unlocked_by = ?, unlocked_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [newExpiresAt, req.user.username, nowIso, nowIso, taskId]
+    );
+
+    if (resetStrikes) {
+      await run('UPDATE employees SET late_task_strikes = 0 WHERE emp_code = ?', [task.assigned_to_code]);
+    }
+
+    const empRow = await get('SELECT email, late_task_strikes FROM employees WHERE emp_code = ?', [task.assigned_to_code]);
+    await createNotification({
+      employeeCode: task.assigned_to_code,
+      type: 'task_upload_unlocked',
+      title: `Task Upload Unlocked: ${task.title}`,
+      message: `${req.user.username} unlocked uploads for "${task.title}" (+${extendHours}h window).${resetStrikes ? ' Late strike counter reset.' : ''}`,
+      severity: 'info',
+      sendEmail: true,
+      recipientEmail: empRow?.email || ''
+    });
+
+    await logAudit({
+      req,
+      action: 'TASK_UPLOAD_UNLOCKED',
+      entityType: 'task',
+      entityId: taskId,
+      details: { extendHours, resetStrikes }
+    });
+    broadcastSyncEvent('tasks_updated', { taskId });
+
+    const updated = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    res.json({ task: hydrateTask(updated, Number(empRow?.late_task_strikes || 0)) });
+  } catch (err) {
+    console.error('[Unlock Task Error]', err);
+    res.status(500).json({ error: 'Failed to unlock task upload.' });
   }
 });
 

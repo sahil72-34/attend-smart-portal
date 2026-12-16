@@ -28,10 +28,10 @@
   <!-- Leaflet for Interactive Home & Admin GPS Maps -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="style.css?v=25" />
-  <script defer src="script.js?v=25"></script>
-  <script defer src="ai-workspace.js?v=25"></script>
-  <script defer src="gps-portal.js?v=25"></script>
+  <link rel="stylesheet" href="style.css?v=26" />
+  <script defer src="script.js?v=26"></script>
+  <script defer src="ai-workspace.js?v=26"></script>
+  <script defer src="gps-portal.js?v=26"></script>
 </head>
 <body>
 
@@ -1261,6 +1261,15 @@
                     <label>Deadline</label>
                     <input type="datetime-local" id="tskDeadline" required />
                   </div>
+                </div>
+                <div class="form-group">
+                  <label>Upload Lock Window (Locks &amp; Alerts Email on 3rd Late Attempt)</label>
+                  <select id="tskUploadWindowHours">
+                    <option value="24" selected>24 Hours (Daily Task Lock)</option>
+                    <option value="42">42 Hours (Extended Lock)</option>
+                    <option value="72">72 Hours (3-Day Lock)</option>
+                    <option value="0">No Auto-Lock Window</option>
+                  </select>
                 </div>
                 <div class="form-row-2">
                   <div class="form-group">

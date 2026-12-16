@@ -125,20 +125,43 @@ async function runAttendanceAutomation(actor = 'auto-scheduler', { passive = fal
   // Smart Task Time Monitoring: flag overdue active tasks once and alert Employee + Manager (never auto-reject quality work)
   try {
     const overdueTasks = await all(
-      `SELECT id, task_code, title, assigned_to_code, assigned_to_name, deadline_at
-       FROM tasks
-       WHERE is_delayed = 0 AND actual_completed_at IS NULL AND status IN ('pending', 'in_progress', 'needs_revision')`
+      `SELECT t.id, t.task_code, t.title, t.assigned_to_code, t.assigned_to_name,
+              t.deadline_at, t.is_delayed, t.upload_expires_at, t.upload_window_hours,
+              t.is_upload_locked, t.unlocked_at, e.late_task_strikes, e.email AS emp_email
+       FROM tasks t
+       LEFT JOIN employees e ON e.emp_code = t.assigned_to_code
+       WHERE t.actual_completed_at IS NULL AND t.status IN ('pending', 'in_progress', 'needs_revision')`
     );
     for (const t of overdueTasks) {
       const deadlineMs = Date.parse(t.deadline_at || '');
-      if (Number.isFinite(deadlineMs) && nowMs > deadlineMs) {
+      const expMs = Date.parse(t.upload_expires_at || '');
+      const unlockedAfterExp = t.unlocked_at && Number.isFinite(expMs) && Date.parse(t.unlocked_at) > expMs;
+      const strikes = Number(t.late_task_strikes || 0);
+      if (Number.isFinite(expMs) && nowMs > expMs && !unlockedAfterExp && strikes >= 2 && Number(t.is_upload_locked) === 0) {
+        await run(
+          "UPDATE tasks SET is_upload_locked = 1, upload_locked_reason = 'Upload window expired & 2 late chances exhausted', updated_at = ? WHERE id = ?",
+          [nowIso, t.id]
+        );
+        await createNotification({
+          employeeCode: t.assigned_to_code,
+          type: 'task_upload_locked',
+          title: `Task Upload Locked: ${t.title}`,
+          message: `Your ${t.upload_window_hours || 24}h upload window expired and 2 late chances were already used. Upload is locked; contact Admin.`,
+          severity: 'danger',
+          sendEmail: true,
+          recipientEmail: t.emp_email || ''
+        });
+      }
+      if (Number.isFinite(deadlineMs) && nowMs > deadlineMs && Number(t.is_delayed || 0) === 0) {
         await run('UPDATE tasks SET is_delayed = 1, updated_at = ? WHERE id = ?', [nowIso, t.id]);
         await createNotification({
           employeeCode: t.assigned_to_code,
           type: 'task_delayed',
           title: `Task Overdue: ${t.title}`,
-          message: `Task ${t.task_code} passed its deadline. Update progress or add a delay reason — good quality deliverables remain eligible for full review.`,
-          severity: 'warning'
+          message: `Task ${t.task_code} passed its deadline. Max 2 late submission chances allowed; 3rd late attempt locks upload.`,
+          severity: 'warning',
+          sendEmail: true,
+          recipientEmail: t.emp_email || ''
         });
         await createNotification({
           targetRole: 'manager',
@@ -146,7 +169,8 @@ async function runAttendanceAutomation(actor = 'auto-scheduler', { passive = fal
           type: 'task_delayed_alert',
           title: `Manager Alert: Overdue Task (${t.assigned_to_name})`,
           message: `${t.assigned_to_name} (${t.assigned_to_code}) has not yet submitted "${t.title}" past its deadline.`,
-          severity: 'warning'
+          severity: 'warning',
+          sendEmail: true
         });
         delayedTasksFlagged++;
       }

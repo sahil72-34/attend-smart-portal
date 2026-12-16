@@ -476,6 +476,15 @@ async function createSchema() {
   await ensureColumn('employees', 'is_remote', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('employees', 'performance_score', 'REAL NOT NULL DEFAULT 100');
   await ensureColumn('employees', 'ai_trust_score', 'REAL NOT NULL DEFAULT 100');
+  await ensureColumn('employees', 'late_task_strikes', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('office_settings', 'default_task_upload_hours', 'REAL NOT NULL DEFAULT 24');
+  await ensureColumn('office_settings', 'max_late_task_chances', 'INTEGER NOT NULL DEFAULT 2');
+  await ensureColumn('tasks', 'upload_window_hours', 'REAL NOT NULL DEFAULT 24');
+  await ensureColumn('tasks', 'upload_expires_at', 'TEXT DEFAULT NULL');
+  await ensureColumn('tasks', 'is_upload_locked', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('tasks', 'upload_locked_reason', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('tasks', 'unlocked_by', 'TEXT DEFAULT NULL');
+  await ensureColumn('tasks', 'unlocked_at', 'TEXT DEFAULT NULL');
 }
 
 module.exports = { createSchema };
