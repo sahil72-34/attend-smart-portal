@@ -1409,7 +1409,7 @@
             <div class="ai-dim-box"><span>Attendance (P / A)</span><strong>${sum.attendance_present || 0} / ${sum.attendance_absent || 0}</strong></div>
           </div>
 
-          <div class="ai-filter-bar" style="grid-template-columns:repeat(4, minmax(0, 1fr));">
+          <div class="ai-filter-bar ai-profile-filters">
             <select id="profFilterStatus" onchange="reloadEmpProfileFilters('${esc(e.emp_code)}')">
               <option value="">All Task Status</option>
               ${['pending', 'in_progress', 'under_review', 'flagged', 'approved', 'needs_revision', 'rejected'].map((st) => `<option value="${st}" ${filters.status === st ? 'selected' : ''}>${st}</option>`).join('')}

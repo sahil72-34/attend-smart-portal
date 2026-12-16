@@ -1513,3 +1513,11 @@ tr.att-mobile-card.row-loc-alert {
 [data-theme="light"] .emp-work-timeline-item {
   background: rgba(248, 250, 252, 0.9);
 }
+.ai-profile-filters {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 640px) {
+  .ai-profile-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
