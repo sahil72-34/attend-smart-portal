@@ -35,6 +35,8 @@ const TAB_META = {
   aiTasksTab: { title: 'AI Task & Project Management', sub: 'Skill-matched task assignment, 70/30 AI verification, projects & quality analytics' },
   myWorkTab: { title: 'My Work & AI Dashboard', sub: 'Assigned tasks, progress tracking, digital submissions, AI reports & learning growth' },
   remoteHubTab: { title: 'Remote Digital Work Hub', sub: '100% digital workflow, GitHub/commit verification & project milestones' },
+  gpsAttendanceTab: { title: 'Remote GPS Attendance & Leave', sub: 'Disclosed GPS geofence check-in/out, home location registration, offline queue & leaves' },
+  adminGpsTab: { title: 'Admin GPS Location Dashboard', sub: 'Home location approvals, geofence alerts, radius policies, retention & map visualization' },
   documentsTab: { title: 'Company Document Vault', sub: 'Centralized project deliverables, policies & role-controlled company files' },
   markTab: { title: 'Smart Attendance', sub: 'Network-verified check-in/out, shift timings & daily register' },
   safetyTab: { title: 'Vehicle & Safety Management', sub: 'Gate helmet & seat belt verification, vehicle registry & compliance' },
@@ -429,6 +431,8 @@ async function loadActiveTabData() {
     else if (state.activeTab === 'aiTasksTab') await window.loadAiTasksTab?.();
     else if (state.activeTab === 'myWorkTab') await window.loadMyWorkTab?.();
     else if (state.activeTab === 'remoteHubTab') await window.loadRemoteHubTab?.();
+    else if (state.activeTab === 'gpsAttendanceTab') await window.loadGpsAttendanceTab?.();
+    else if (state.activeTab === 'adminGpsTab') await window.loadAdminGpsTab?.();
     else if (state.activeTab === 'documentsTab') await window.loadDocumentsTab?.();
     else if (state.activeTab === 'markTab') await loadAttendanceTab();
     else if (state.activeTab === 'safetyTab') await loadSafetyTab();
@@ -2566,7 +2570,7 @@ let lastSyncAt = 0;
 
 function scheduleLiveTabSync(force = false) {
   if (!state.user || document.hidden) return;
-  const syncableTabs = ['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab', 'aiTasksTab', 'myWorkTab', 'remoteHubTab', 'documentsTab'];
+  const syncableTabs = ['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab', 'aiTasksTab', 'myWorkTab', 'remoteHubTab', 'gpsAttendanceTab', 'adminGpsTab', 'documentsTab'];
   if (!syncableTabs.includes(state.activeTab)) return;
   const now = Date.now();
   if (!force && now - lastSyncAt < 2000) return;

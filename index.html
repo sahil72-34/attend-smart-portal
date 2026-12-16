@@ -25,9 +25,13 @@
   <!-- jsPDF & AutoTable for PDF Report Export -->
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=21" />
-  <script defer src="script.js?v=21"></script>
-  <script defer src="ai-workspace.js?v=21"></script>
+  <!-- Leaflet for Interactive Home & Admin GPS Maps -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="style.css?v=24" />
+  <script defer src="script.js?v=24"></script>
+  <script defer src="ai-workspace.js?v=24"></script>
+  <script defer src="gps-portal.js?v=24"></script>
 </head>
 <body>
 
@@ -124,6 +128,14 @@
             <i class="fa-solid fa-laptop-code"></i>
             <span>Remote Digital Hub</span>
           </button>
+          <button class="nav-btn" data-tab="gpsAttendanceTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+            <i class="fa-solid fa-location-crosshairs"></i>
+            <span>Remote GPS &amp; Leave</span>
+          </button>
+          <button class="nav-btn" data-tab="adminGpsTab" data-roles="super_admin,admin,manager,hr">
+            <i class="fa-solid fa-map-location-dot"></i>
+            <span>Admin GPS Map</span>
+          </button>
           <button class="nav-btn" data-tab="documentsTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
             <i class="fa-solid fa-folder-open"></i>
             <span>Company Docs</span>
@@ -164,6 +176,9 @@
           </div>
         </div>
         <div class="sidebar-footer-actions">
+          <button id="openAndroidAppsBtn" class="export-btn" type="button">
+            <i class="fa-brands fa-android"></i> Android APKs (3 Apps)
+          </button>
           <button id="installPwaBtn" class="export-btn" type="button">
             <i class="fa-solid fa-mobile-screen-button"></i> Download / Install App
           </button>
@@ -1505,6 +1520,251 @@
         </div>
       </section>
 
+      <!-- ================= TAB 11: REMOTE GPS ATTENDANCE, HOME MAP & LEAVES ================= -->
+      <section id="gpsAttendanceTab" class="tab-section">
+        <div id="gpsPrivacyBanner" class="card-box form-pad ai-policy-banner" style="margin-bottom: 16px;">
+          <div>
+            <strong><i class="fa-solid fa-shield-halved"></i> Disclosed GPS Verification &amp; Home Coordinate Protection</strong>
+            <p id="gpsPrivacySummary" class="muted-sm" style="margin: 4px 0 0;">
+              Location is captured ONLY when you explicitly register your home location or tap Check-In / Check-Out (never hidden continuous tracking). Works over mobile data, personal Wi-Fi, or company Wi-Fi.
+            </p>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" id="gpsViewPrivacyBtn" class="btn-outline-sm"><i class="fa-solid fa-user-shield"></i> Privacy Policy</button>
+            <button type="button" id="gpsGrantConsentBtn" class="btn-success-sm"><i class="fa-solid fa-check"></i> Grant Location Consent</button>
+          </div>
+        </div>
+
+        <div id="gpsPendingSyncBanner" class="card-box form-pad hidden" style="margin-bottom: 16px; border-left: 4px solid #f59e0b;">
+          <div class="card-head-row">
+            <div>
+              <strong><i class="fa-solid fa-cloud-arrow-up"></i> Offline Actions Queued (Pending Sync)</strong>
+              <p id="gpsPendingSyncText" class="muted-sm" style="margin: 4px 0 0;">Saved locally while offline — will verify original time &amp; GPS on server upon sync.</p>
+            </div>
+            <button type="button" id="gpsSyncQueueBtn" class="btn-amber-sm"><i class="fa-solid fa-rotate"></i> Sync Now</button>
+          </div>
+        </div>
+
+        <div class="two-col-grid" style="margin-bottom: 18px;">
+          <!-- Self-Service GPS Geofence Check-In / Check-Out -->
+          <div class="card-box form-pad">
+            <div class="card-head-row">
+              <div>
+                <h2><i class="fa-solid fa-location-crosshairs"></i> Remote GPS Attendance</h2>
+                <p id="gpsHomeStatusLine" class="sub-text">Loading approved location status...</p>
+              </div>
+              <span id="gpsLiveStatusPill" class="gps-badge gps-ORANGE">ORANGE • Pending</span>
+            </div>
+
+            <div class="form-row-2" style="margin-bottom: 12px;">
+              <div class="form-group">
+                <label>Internet Connection Type</label>
+                <select id="gpsConnType">
+                  <option value="mobile_data">Mobile Data (4G / 5G)</option>
+                  <option value="personal_wifi">Personal / Home Wi-Fi</option>
+                  <option value="company_wifi">Company Wi-Fi</option>
+                  <option value="other">Other Internet</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Permitted Geofence Radius</label>
+                <input type="text" id="gpsAllowedRadiusInfo" value="200 m" readonly />
+              </div>
+            </div>
+
+            <div id="gpsLiveReadout" class="ai-hist-item" style="margin-bottom: 12px;">
+              <div class="muted-sm">Tap Check-In or Check-Out below to capture current GPS coordinates &amp; accuracy.</div>
+            </div>
+
+            <div class="checkin-cta-group" style="margin-bottom: 12px;">
+              <button type="button" id="gpsCheckInBtn" class="btn-success-lg">
+                <i class="fa-solid fa-location-dot"></i> GPS Check In
+              </button>
+              <button type="button" id="gpsCheckOutBtn" class="btn-amber-lg">
+                <i class="fa-solid fa-door-open"></i> GPS Check Out
+              </button>
+            </div>
+
+            <div id="gpsMismatchAlertBox" class="ai-hist-item hidden" style="border-color: rgba(239,68,68,0.55); background: rgba(239,68,68,0.08);">
+              <strong style="color:#f87171;"><i class="fa-solid fa-triangle-exclamation"></i> Outside Approved Location Radius</strong>
+              <p id="gpsMismatchReasonText" class="muted-sm" style="margin: 4px 0 8px;"></p>
+              <div class="form-group" style="margin-bottom: 8px;">
+                <input type="text" id="gpsMismatchExpInput" placeholder="Provide explanation (e.g. Working from client site / travel)..." />
+              </div>
+              <div class="toolbar-actions">
+                <button type="button" id="gpsSubmitExpBtn" class="btn-outline-sm"><i class="fa-solid fa-comment-dots"></i> Submit Explanation</button>
+                <button type="button" id="gpsFocusChangeReqBtn" class="btn-amber-sm"><i class="fa-solid fa-map-pin"></i> Request Location Change</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Home / Work Location Registration Map -->
+          <div class="card-box form-pad">
+            <div class="card-head-row">
+              <div>
+                <h2><i class="fa-solid fa-house-laptop"></i> Home / Work Location Registration</h2>
+                <p class="sub-text">Tap the map or use Current GPS, then submit for Admin approval</p>
+              </div>
+              <button type="button" id="gpsCaptureHomeBtn" class="btn-outline-sm"><i class="fa-solid fa-crosshairs"></i> Use Current GPS</button>
+            </div>
+
+            <div id="homeLocationMap" class="gps-map-box" aria-label="Interactive Home Location Map"></div>
+            <div class="form-row-2" style="margin-top: 10px;">
+              <div class="form-group">
+                <label>Selected Latitude</label>
+                <input type="number" step="0.000001" id="homeRegLat" placeholder="Click map or Use GPS" />
+              </div>
+              <div class="form-group">
+                <label>Selected Longitude</label>
+                <input type="number" step="0.000001" id="homeRegLng" placeholder="Click map or Use GPS" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label>Location Label</label>
+                <input type="text" id="homeRegLabel" placeholder="e.g. Ahmedabad Home Office" />
+              </div>
+              <div class="form-group">
+                <label>Reason (for change requests)</label>
+                <input type="text" id="homeRegReason" placeholder="Initial registration or relocation" />
+              </div>
+            </div>
+            <label class="checkbox-pill" style="margin: 8px 0;">
+              <input type="checkbox" id="homeRegConsentCheck" checked />
+              <span>I consent to disclosed attendance-only GPS verification</span>
+            </label>
+            <button type="button" id="homeRegSubmitBtn" class="btn-primary btn-full">
+              <i class="fa-solid fa-paper-plane"></i> Submit Location for Admin Approval
+            </button>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="card-box form-pad">
+            <h3><i class="fa-solid fa-clock-rotate-left"></i> My GPS Verification &amp; Request History</h3>
+            <div id="myGpsHistoryList" class="ai-history-list"></div>
+          </div>
+
+          <div class="card-box form-pad">
+            <h3><i class="fa-solid fa-calendar-minus"></i> Leave Requests</h3>
+            <form id="leaveRequestForm" class="stack-form" style="margin-bottom: 12px;">
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>Leave Date</label>
+                  <input type="date" id="lvDate" required />
+                </div>
+                <div class="form-group">
+                  <label>Type</label>
+                  <select id="lvType">
+                    <option value="casual">Casual Leave</option>
+                    <option value="sick">Sick Leave</option>
+                    <option value="earned">Earned Leave</option>
+                    <option value="remote">Remote Exemption</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Reason</label>
+                <input type="text" id="lvReason" placeholder="Reason for leave..." required />
+              </div>
+              <button type="submit" class="btn-primary"><i class="fa-solid fa-calendar-plus"></i> Submit Leave Request</button>
+            </form>
+            <div id="myLeavesList" class="ai-history-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 12: ADMIN GPS DASHBOARD & MAP ================= -->
+      <section id="adminGpsTab" class="tab-section">
+        <div id="adminGpsKpis" class="stats-grid"></div>
+
+        <div class="two-col-grid" style="margin-bottom: 18px;">
+          <div class="card-box form-pad">
+            <div class="card-head-row">
+              <div>
+                <h2><i class="fa-solid fa-map-location-dot"></i> Admin GPS Verification Map</h2>
+                <p class="sub-text" id="adminGpsAccessNote">Audit-logged precise verification view for authorized Admins</p>
+              </div>
+              <button type="button" id="adminGpsRefreshBtn" class="btn-outline-sm"><i class="fa-solid fa-rotate"></i> Refresh</button>
+            </div>
+            <div id="adminGpsMap" class="gps-map-box" style="height: 300px;" aria-label="Admin GPS Map"></div>
+          </div>
+
+          <div class="card-box form-pad">
+            <h2><i class="fa-solid fa-sliders"></i> Geofence Radius &amp; Privacy Retention</h2>
+            <p class="sub-text">Configure default radius (100m, 200m, 500m, or custom) and data retention purge rules</p>
+            <div class="form-row-3">
+              <div class="form-group">
+                <label>Default Radius (m)</label>
+                <input type="number" id="cfgGpsRadius" min="25" max="25000" value="200" />
+              </div>
+              <div class="form-group">
+                <label>Min Accuracy (m)</label>
+                <input type="number" id="cfgGpsAccuracy" min="10" max="5000" value="100" />
+              </div>
+              <div class="form-group">
+                <label>Retention (Days)</label>
+                <input type="number" id="cfgGpsRetention" min="7" max="730" value="90" />
+              </div>
+            </div>
+            <div class="toolbar-actions" style="margin: 10px 0;">
+              <button type="button" class="btn-outline-sm" onclick="document.getElementById('cfgGpsRadius').value=100">100m</button>
+              <button type="button" class="btn-outline-sm" onclick="document.getElementById('cfgGpsRadius').value=200">200m</button>
+              <button type="button" class="btn-outline-sm" onclick="document.getElementById('cfgGpsRadius').value=500">500m</button>
+              <button type="button" id="cfgGpsSaveBtn" class="btn-primary"><i class="fa-solid fa-save"></i> Save Policy</button>
+              <button type="button" id="cfgGpsPurgeBtn" class="btn-danger-sm"><i class="fa-solid fa-broom"></i> Purge Expired Coords</button>
+            </div>
+            <h3 style="margin: 14px 0 8px;"><i class="fa-solid fa-user-check"></i> Pending Location Approvals</h3>
+            <div id="adminGpsRequestsList" class="ai-history-list"></div>
+          </div>
+        </div>
+
+        <div class="card-box form-pad" style="margin-bottom: 18px;">
+          <div class="card-head-row">
+            <h3><i class="fa-solid fa-shield-halved"></i> GPS Verification Events &amp; Mismatch Alerts</h3>
+            <div class="ai-filter-bar" style="grid-template-columns: repeat(4, minmax(110px, 1fr));">
+              <input type="text" id="adminGpsSearch" placeholder="Search employee..." />
+              <select id="adminGpsStatusFilter">
+                <option value="">All GPS Status</option>
+                <option value="GREEN">GREEN (Inside)</option>
+                <option value="RED">RED (Outside)</option>
+                <option value="YELLOW">YELLOW (Low Accuracy)</option>
+                <option value="ORANGE">ORANGE (Pending)</option>
+                <option value="GREY">GREY (No Permission)</option>
+              </select>
+              <select id="adminGpsReviewFilter">
+                <option value="">All Review States</option>
+                <option value="pending">Pending Review</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+              <input type="date" id="adminGpsDateFilter" />
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top: 12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Employee</th>
+                  <th>Status</th>
+                  <th>Distance / Radius</th>
+                  <th>Accuracy &amp; Signal</th>
+                  <th>Connection / Platform</th>
+                  <th>Time &amp; Coords</th>
+                  <th>Explanation / Review</th>
+                </tr>
+              </thead>
+              <tbody id="adminGpsEventsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card-box form-pad">
+          <h3><i class="fa-solid fa-calendar-check"></i> Pending Employee Leave Approvals</h3>
+          <div id="adminLeavesList" class="ai-history-list"></div>
+        </div>
+      </section>
+
       <datalist id="aiDeptList">
         <option value="AI & Machine Learning"></option>
         <option value="Data Science"></option>
@@ -1532,6 +1792,7 @@
         </div>
         <div class="app-footer-links">
           <button type="button" class="footer-link-btn" data-footer-tab="dashboardTab">Overview</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="gpsAttendanceTab">Remote GPS</button>
           <button type="button" class="footer-link-btn" data-footer-tab="aiTasksTab">AI Tasks</button>
           <button type="button" class="footer-link-btn" data-footer-tab="myWorkTab">My Work</button>
           <button type="button" class="footer-link-btn" data-footer-tab="markTab">Attendance</button>

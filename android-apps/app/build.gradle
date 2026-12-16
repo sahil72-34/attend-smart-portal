@@ -1,0 +1,86 @@
+plugins {
+    id 'com.android.application'
+}
+
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystoreProps.load(new FileInputStream(keystorePropsFile))
+}
+
+android {
+    namespace 'com.tejaskp.portal'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode 22
+        versionName "2.2.0"
+        buildConfigField "String", "DEFAULT_SERVER_URL", '"https://attend-smart-portal.vercel.app"'
+    }
+
+    buildFeatures {
+        buildConfig = true
+        resValues = true
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePropsFile.exists()) {
+                storeFile rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword keystoreProps.getProperty("storePassword")
+                keyAlias keystoreProps.getProperty("keyAlias")
+                keyPassword keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    flavorDimensions += "role"
+    productFlavors {
+        employee {
+            dimension "role"
+            applicationId "com.tejaskp.employee"
+            resValue "string", "app_name", "TEJASKP Employee"
+            buildConfigField "String", "APP_ROLE", '"employee"'
+            buildConfigField "String", "DEFAULT_TAB", '"gpsAttendanceTab"'
+        }
+        admin {
+            dimension "role"
+            applicationId "com.tejaskp.admin"
+            resValue "string", "app_name", "TEJASKP Admin"
+            buildConfigField "String", "APP_ROLE", '"admin"'
+            buildConfigField "String", "DEFAULT_TAB", '"adminGpsTab"'
+        }
+        manager {
+            dimension "role"
+            applicationId "com.tejaskp.manager"
+            resValue "string", "app_name", "TEJASKP Manager"
+            buildConfigField "String", "APP_ROLE", '"manager"'
+            buildConfigField "String", "DEFAULT_TAB", '"aiTasksTab"'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            if (keystorePropsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Pure Android SDK only — zero third-party dependency vulnerabilities
+}

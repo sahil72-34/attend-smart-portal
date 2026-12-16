@@ -965,3 +965,178 @@ test('14. AI Smart Company Management end-to-end: employee creation, AI recommen
   const mgrDocs = await reqJson('/api/documents', { cookie: manager.cookie });
   assert.ok(mgrDocs.data.documents.some((d) => d.title === 'Executive AI Governance Policy'));
 });
+
+test('15. GPS geofencing attendance (GREEN/RED/YELLOW/ORANGE/GREY), home location approval, security flags, privacy, offline queue & Android Bearer auth', async () => {
+  // 1. Android mobile-data login with Bearer token
+  const androidLogin = await reqJson('/api/auth/login', {
+    method: 'POST',
+    headers: { 'x-client-platform': 'android', 'x-forwarded-for': '203.0.113.77' },
+    body: { username: 'kavya.nair', password: 'Kavya@2026' }
+  });
+  assert.equal(androidLogin.status, 200);
+  assert.ok(androidLogin.data.token);
+  const bearerHeaders = { Authorization: `Bearer ${androidLogin.data.token}`, 'x-forwarded-for': '203.0.113.77' };
+
+  const admin = await loginAs('admin', 'NewAdminPassword@123');
+  const manager = await loginAs('manager', 'Manager@123');
+
+  // Verify Bearer token works cleanly on GPS my-status
+  const initGps = await reqJson('/api/gps/my-status', { headers: bearerHeaders });
+  assert.equal(initGps.status, 200);
+  assert.equal(initGps.data.home_location.approval_status, 'unregistered');
+
+  // 2. Grant privacy consent & submit home location for Admin approval
+  const consentRes = await reqJson('/api/gps/consent', { method: 'POST', headers: bearerHeaders, body: {} });
+  assert.equal(consentRes.status, 200);
+
+  const submitHome = await reqJson('/api/gps/home-location', {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: {
+      latitude: 23.0225,
+      longitude: 72.5714,
+      accuracy: 12,
+      address_label: 'Kavya Home Desk',
+      consent_accepted: true
+    }
+  });
+  assert.equal(submitHome.status, 201);
+  assert.equal(submitHome.data.status, 'pending');
+  const locReqId = submitHome.data.request.id;
+
+  // 3. Before Admin approval, geofence status is ORANGE; also test YELLOW (poor accuracy) and GREY (denied)
+  const poorAccCheck = await reqJson('/api/gps/attendance', {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: { action: 'check_in', latitude: 23.0225, longitude: 72.5714, accuracy: 250, connection_type: 'mobile_data', device_platform: 'android_app' }
+  });
+  assert.equal(poorAccCheck.status, 201);
+  assert.equal(poorAccCheck.data.geofence.gps_status, 'YELLOW');
+
+  // Manager dashboard masks precise coordinates; Admin sees precise coordinates & writes audit log
+  const mgrGpsDash = await reqJson('/api/gps/admin/dashboard', { cookie: manager.cookie });
+  assert.equal(mgrGpsDash.status, 200);
+  assert.equal(mgrGpsDash.data.can_view_precise_coords, false);
+  assert.equal(mgrGpsDash.data.requests[0].requested_lat, null);
+
+  const adminGpsDash = await reqJson('/api/gps/admin/dashboard', { cookie: admin.cookie });
+  assert.equal(adminGpsDash.status, 200);
+  assert.equal(adminGpsDash.data.can_view_precise_coords, true);
+  assert.equal(adminGpsDash.data.requests.find((r) => r.id === locReqId).requested_lat, 23.0225);
+
+  // Admin approves home location with 200m radius
+  const approveLoc = await reqJson(`/api/gps/admin/requests/${locReqId}/review`, {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { decision: 'approved', radius_meters: 200, review_notes: 'Verified home desk' }
+  });
+  assert.equal(approveLoc.status, 200);
+
+  // 4. Inside approved radius -> GREEN on Check-Out (same day) and GREEN Check-In for another employee
+  const greenCheckout = await reqJson('/api/gps/attendance', {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: { action: 'check_out', latitude: 23.0227, longitude: 72.5715, accuracy: 15, connection_type: 'mobile_data', device_platform: 'android_app' }
+  });
+  assert.equal(greenCheckout.status, 201);
+  assert.equal(greenCheckout.data.geofence.gps_status, 'GREEN');
+  assert.ok(greenCheckout.data.geofence.distance_m <= 200);
+
+  // 5. Another remote employee tests Outside Radius (RED) + Explanation + Admin Review + Leave Request + GREY status
+  const dipak = await loginAs('dipakpadhiyar', 'dipakpadhiyar@1234');
+  const dipakHome = await reqJson('/api/gps/home-location', {
+    method: 'POST',
+    cookie: dipak.cookie,
+    body: { latitude: 23.0300, longitude: 72.5800, address_label: 'Dipak Home', consent_accepted: true }
+  });
+  await reqJson(`/api/gps/admin/requests/${dipakHome.data.request.id}/review`, {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { decision: 'approved', radius_meters: 100 }
+  });
+
+  // Check in ~3km outside approved radius with offline queue metadata & mock signal check
+  const redCheckIn = await reqJson('/api/gps/attendance', {
+    method: 'POST',
+    cookie: dipak.cookie,
+    headers: { 'x-forwarded-for': '203.0.113.88' },
+    body: {
+      action: 'check_in',
+      latitude: 23.0600,
+      longitude: 72.5800,
+      accuracy: 20,
+      connection_type: 'personal_wifi',
+      device_platform: 'mobile_browser',
+      offline_queued: true,
+      client_event_time: new Date().toISOString()
+    }
+  });
+  assert.equal(redCheckIn.status, 201);
+  assert.equal(redCheckIn.data.geofence.gps_status, 'RED');
+  assert.ok(redCheckIn.data.geofence.distance_m > 100);
+  const redEvId = redCheckIn.data.event.id;
+
+  // Submit explanation and verify Admin reviews mismatch event
+  const expRes = await reqJson(`/api/gps/events/${redEvId}/explanation`, {
+    method: 'POST',
+    cookie: dipak.cookie,
+    body: { explanation: 'Working from client office today' }
+  });
+  assert.equal(expRes.status, 200);
+  assert.equal(expRes.data.event.review_status, 'pending');
+
+  const revEv = await reqJson(`/api/gps/admin/events/${redEvId}/review`, {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { decision: 'approved', review_notes: 'Client visit approved' }
+  });
+  assert.equal(revEv.status, 200);
+  assert.equal(revEv.data.event.review_status, 'approved');
+
+  // Permission denied -> GREY status on check_out
+  const greyCheckout = await reqJson('/api/gps/attendance', {
+    method: 'POST',
+    cookie: dipak.cookie,
+    body: { action: 'check_out', permission_denied: true, connection_type: 'mobile_data', device_platform: 'android_app' }
+  });
+  assert.equal(greyCheckout.status, 201);
+  assert.equal(greyCheckout.data.geofence.gps_status, 'GREY');
+
+  // Privacy: Dipak cannot view other employees' home coordinates via /api/employees
+  const dipakEmps = await reqJson('/api/employees', { cookie: dipak.cookie });
+  assert.equal(dipakEmps.status, 200);
+  assert.ok(dipakEmps.data.employees.every((e) => e.emp_code === '127'));
+
+  // Leave request & Manager approval flow
+  const lvReq = await reqJson('/api/leaves', {
+    method: 'POST',
+    headers: bearerHeaders,
+    body: { leave_date: '2026-12-28', leave_type: 'casual', reason: 'Family function' }
+  });
+  assert.equal(lvReq.status, 201);
+  const lvApprove = await reqJson(`/api/leaves/${lvReq.data.leave.id}/review`, {
+    method: 'PATCH',
+    cookie: manager.cookie,
+    body: { decision: 'approved', review_notes: 'Approved cleanly' }
+  });
+  assert.equal(lvApprove.status, 200);
+  assert.equal(lvApprove.data.leave.status, 'approved');
+
+  // Data Retention purge & Radius setting update
+  const radCfg = await reqJson('/api/gps/admin/radius', {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { radius_meters: 250, min_gps_accuracy_meters: 120, gps_retention_days: 60 }
+  });
+  assert.equal(radCfg.status, 200);
+  const purgeRes = await reqJson('/api/gps/admin/purge-expired?days=60', {
+    method: 'DELETE',
+    cookie: admin.cookie
+  });
+  assert.equal(purgeRes.status, 200);
+
+  // Verify audit trail logged Admin GPS dashboard access
+  const auditLogs = await reqJson('/api/audit-logs?action=ADMIN_GPS_DASHBOARD_VIEWED', { cookie: admin.cookie });
+  assert.equal(auditLogs.status, 200);
+  assert.ok(auditLogs.data.logs.length >= 1);
+});

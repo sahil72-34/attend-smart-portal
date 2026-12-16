@@ -3,3 +3,11 @@ data/
 backups/
 .env
 *.log
+*.jks
+*.keystore
+android-apps/.gradle/
+android-apps/build/
+android-apps/app/build/
+android-apps/local.properties
+android-apps/keystore.properties
+android-builds/

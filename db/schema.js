@@ -337,6 +337,64 @@ async function createSchema() {
       created_at TEXT NOT NULL DEFAULT ${tsDefault}
     );
 
+    CREATE TABLE IF NOT EXISTS employee_location_requests (
+      id ${idCol},
+      employee_code TEXT NOT NULL,
+      requested_lat DOUBLE PRECISION NOT NULL,
+      requested_lng DOUBLE PRECISION NOT NULL,
+      requested_accuracy REAL DEFAULT NULL,
+      address_label TEXT NOT NULL DEFAULT '',
+      request_type TEXT NOT NULL DEFAULT 'initial_home',
+      reason TEXT NOT NULL DEFAULT '',
+      consent_accepted INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by TEXT DEFAULT NULL,
+      review_notes TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
+    CREATE TABLE IF NOT EXISTS gps_verification_events (
+      id ${idCol},
+      employee_code TEXT NOT NULL,
+      attendance_id INTEGER DEFAULT NULL,
+      event_type TEXT NOT NULL DEFAULT 'check_in',
+      captured_lat DOUBLE PRECISION DEFAULT NULL,
+      captured_lng DOUBLE PRECISION DEFAULT NULL,
+      accuracy_m REAL DEFAULT NULL,
+      approved_lat DOUBLE PRECISION DEFAULT NULL,
+      approved_lng DOUBLE PRECISION DEFAULT NULL,
+      distance_m REAL DEFAULT NULL,
+      permitted_radius_m REAL NOT NULL DEFAULT 200,
+      gps_status TEXT NOT NULL DEFAULT 'ORANGE',
+      security_flags_json TEXT NOT NULL DEFAULT '[]',
+      is_mock_suspected INTEGER NOT NULL DEFAULT 0,
+      integrity_signal TEXT NOT NULL DEFAULT '',
+      device_platform TEXT NOT NULL DEFAULT 'web',
+      connection_type TEXT NOT NULL DEFAULT 'unknown',
+      explanation TEXT NOT NULL DEFAULT '',
+      review_status TEXT NOT NULL DEFAULT 'none',
+      reviewed_by TEXT DEFAULT NULL,
+      review_notes TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT DEFAULT NULL,
+      client_event_time TEXT DEFAULT NULL,
+      offline_queued INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id ${idCol},
+      employee_code TEXT NOT NULL,
+      leave_date TEXT NOT NULL,
+      leave_type TEXT NOT NULL DEFAULT 'casual',
+      reason TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by TEXT DEFAULT NULL,
+      review_notes TEXT NOT NULL DEFAULT '',
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
     CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(date);
     CREATE INDEX IF NOT EXISTS idx_attendance_emp_date ON attendance(employee_code, date);
     CREATE INDEX IF NOT EXISTS idx_safety_date ON safety_verifications(verification_date);
@@ -351,6 +409,9 @@ async function createSchema() {
     CREATE INDEX IF NOT EXISTS idx_submissions_task ON task_submissions(task_id, employee_code);
     CREATE INDEX IF NOT EXISTS idx_verifications_task ON ai_verifications(task_id, employee_code);
     CREATE INDEX IF NOT EXISTS idx_docs_emp_dept ON company_documents(department, employee_code);
+    CREATE INDEX IF NOT EXISTS idx_loc_req_emp ON employee_location_requests(employee_code, status);
+    CREATE INDEX IF NOT EXISTS idx_gps_events_emp_date ON gps_verification_events(employee_code, created_at);
+    CREATE INDEX IF NOT EXISTS idx_leaves_emp_status ON leave_requests(employee_code, status);
   `);
 
   // Safe incremental column migrations for existing databases
@@ -363,6 +424,10 @@ async function createSchema() {
   await ensureColumn('office_settings', 'auto_checkout_enabled', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('office_settings', 'auto_checkout_time', "TEXT NOT NULL DEFAULT '19:30'");
   await ensureColumn('office_settings', 'working_days', "TEXT NOT NULL DEFAULT 'Mon,Tue,Wed,Thu,Fri,Sat'");
+  await ensureColumn('office_settings', 'default_gps_radius_meters', 'REAL NOT NULL DEFAULT 200');
+  await ensureColumn('office_settings', 'min_gps_accuracy_meters', 'REAL NOT NULL DEFAULT 100');
+  await ensureColumn('office_settings', 'gps_retention_days', 'INTEGER NOT NULL DEFAULT 90');
+  await ensureColumn('office_settings', 'privacy_policy_version', "TEXT NOT NULL DEFAULT '2026.1'");
   await ensureColumn('attendance', 'marked_time', 'TEXT DEFAULT NULL');
   await ensureColumn('attendance', 'attendance_mode', "TEXT NOT NULL DEFAULT 'offline'");
   await ensureColumn('attendance', 'location_lat', 'DOUBLE PRECISION DEFAULT NULL');
@@ -371,10 +436,28 @@ async function createSchema() {
   await ensureColumn('attendance', 'location_label', "TEXT NOT NULL DEFAULT ''");
   await ensureColumn('attendance', 'location_is_different', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('attendance', 'location_distance_m', 'REAL DEFAULT NULL');
+  await ensureColumn('attendance', 'gps_status', 'TEXT DEFAULT NULL');
+  await ensureColumn('attendance', 'checkout_lat', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('attendance', 'checkout_lng', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('attendance', 'checkout_accuracy', 'REAL DEFAULT NULL');
+  await ensureColumn('attendance', 'checkout_distance_m', 'REAL DEFAULT NULL');
+  await ensureColumn('attendance', 'checkout_gps_status', 'TEXT DEFAULT NULL');
+  await ensureColumn('attendance', 'offline_queued', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('attendance', 'client_event_time', 'TEXT DEFAULT NULL');
+  await ensureColumn('attendance', 'connection_type', "TEXT NOT NULL DEFAULT 'unknown'");
+  await ensureColumn('attendance', 'device_platform', "TEXT NOT NULL DEFAULT 'web'");
   await ensureColumn('employees', 'usual_lat', 'DOUBLE PRECISION DEFAULT NULL');
   await ensureColumn('employees', 'usual_lng', 'DOUBLE PRECISION DEFAULT NULL');
   await ensureColumn('employees', 'usual_location_label', "TEXT NOT NULL DEFAULT ''");
   await ensureColumn('employees', 'usual_radius_meters', 'REAL NOT NULL DEFAULT 500');
+  await ensureColumn('employees', 'home_lat', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('employees', 'home_lng', 'DOUBLE PRECISION DEFAULT NULL');
+  await ensureColumn('employees', 'home_location_label', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('employees', 'home_approval_status', "TEXT NOT NULL DEFAULT 'unregistered'");
+  await ensureColumn('employees', 'home_approved_by', 'TEXT DEFAULT NULL');
+  await ensureColumn('employees', 'home_approved_at', 'TEXT DEFAULT NULL');
+  await ensureColumn('employees', 'gps_radius_meters', 'REAL DEFAULT NULL');
+  await ensureColumn('employees', 'location_consent_at', 'TEXT DEFAULT NULL');
   await ensureColumn('employees', 'live_lat', 'DOUBLE PRECISION DEFAULT NULL');
   await ensureColumn('employees', 'live_lng', 'DOUBLE PRECISION DEFAULT NULL');
   await ensureColumn('employees', 'live_accuracy', 'REAL DEFAULT NULL');

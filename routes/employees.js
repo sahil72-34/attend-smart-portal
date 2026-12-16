@@ -61,6 +61,10 @@ router.get('/', authenticate, async (req, res) => {
           (e.skills || []).some((sk) => sk.toLowerCase().includes(q))
       );
     }
+    const isAdminOnly = ['admin', 'super_admin'].includes(req.user.role);
+    if (!isAdminOnly) {
+      rows = rows.map((e) => ({ ...e, home_lat: null, home_lng: null }));
+    }
     res.json({ employees: rows });
   } catch (err) {
     console.error('[List Employees Error]', err);

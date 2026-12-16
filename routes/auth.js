@@ -113,7 +113,8 @@ router.post('/login', async (req, res) => {
       details: `Logged in as ${user.role}`
     });
 
-    return res.json({
+    const responsePayload = {
+      expires_in_seconds: 24 * 60 * 60,
       user: {
         id: user.id,
         username: user.username,
@@ -124,7 +125,11 @@ router.post('/login', async (req, res) => {
         employee_code: user.employee_code,
         permissions
       }
-    });
+    };
+    if (req.body.return_token === true || req.headers['x-client-platform'] === 'android') {
+      responsePayload.token = token;
+    }
+    return res.json(responsePayload);
   } catch (err) {
     console.error('[Login Error]', err);
     return res.status(500).json({ error: 'Login failed due to server error.' });

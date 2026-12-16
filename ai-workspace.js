@@ -709,12 +709,22 @@
         </div>
         <div class="form-row-2">
           <div class="form-group">
-            <label>Upload Completed File (max 2.5 MB)</label>
-            <input type="file" id="subFileInput" />
+            <label>Upload Deliverable (PDF, DOCX, XLSX, PPTX, ZIP, Code, Image — max 2.5 MB)</label>
+            <input type="file" id="subFileInput" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.py,.js,.ts,.tsx,.jsx,.html,.css,.sql,.json,.txt,.md,.png,.jpg,.jpeg,.webp,image/*" />
           </div>
+          <div class="form-group">
+            <label>Or Capture Photo Evidence (Camera)</label>
+            <input type="file" id="subCameraInput" accept="image/*" capture="environment" />
+          </div>
+        </div>
+        <div class="form-row-2">
           <div class="form-group">
             <label>Time Spent (Minutes)</label>
             <input type="number" id="subTimeMin" min="1" value="${Math.max(15, task.time_spent_minutes || 45)}" />
+          </div>
+          <div class="form-group">
+            <label>GitHub / Live Project URL</label>
+            <input type="url" id="subPrUrl" placeholder="https://github.com/org/repo/pull/1" />
           </div>
         </div>
         <div class="form-row-2">
@@ -738,15 +748,17 @@
             <input type="text" id="subGitCommits" placeholder="e.g. a1b2c3d, v2 draft review" />
           </div>
           <div class="form-group">
-            <label>GitHub PR / Live Link (Optional)</label>
-            <input type="url" id="subPrUrl" placeholder="https://github.com/..." />
+            <label>Submission Notes / Context</label>
+            <input type="text" id="subNotes" placeholder="Testing results or notes for Manager..." />
           </div>
         </div>
-        <div class="form-group">
-          <label>Submission Notes / Context</label>
-          <input type="text" id="subNotes" placeholder="Testing results or notes for Manager..." />
+        <div id="subUploadProgressBox" class="hidden">
+          <div class="ai-task-meta-row" style="justify-content:space-between;">
+            <span class="muted-sm" id="subUploadProgressText">Uploading... 0%</span>
+          </div>
+          <div class="upload-progress-wrap"><div class="upload-progress-bar" id="subUploadProgressBar"></div></div>
         </div>
-        <button type="button" class="btn-primary btn-full" onclick="submitWorkDeliverable(${task.id})">
+        <button type="button" id="subSubmitWorkBtn" class="btn-primary btn-full" onclick="submitWorkDeliverable(${task.id})">
           <i class="fa-solid fa-robot"></i> Upload &amp; Run AI Verification
         </button>
       `);
@@ -755,13 +767,42 @@
     }
   };
 
+  function postWithUploadProgress(url, payload, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url, true);
+      xhr.withCredentials = true;
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && onProgress) {
+          onProgress(Math.round((ev.loaded / ev.total) * 100));
+        }
+      };
+      xhr.onload = () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText || '{}'); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data.error || `Upload failed (HTTP ${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error('Network error during file upload.'));
+      xhr.send(JSON.stringify(payload));
+    });
+  }
+
   window.submitWorkDeliverable = async function (taskId) {
+    const btn = document.getElementById('subSubmitWorkBtn');
+    const progBox = document.getElementById('subUploadProgressBox');
+    const progBar = document.getElementById('subUploadProgressBar');
+    const progTxt = document.getElementById('subUploadProgressText');
     try {
-      const fileInp = document.getElementById('subFileInput');
-      const fileObj = fileInp?.files?.[0] ? await readFileAsBase64(fileInp.files[0]) : null;
-      const res = await api(`/api/tasks/${taskId}/submit`, {
-        method: 'POST',
-        body: {
+      const pickedFile = document.getElementById('subFileInput')?.files?.[0] || document.getElementById('subCameraInput')?.files?.[0];
+      const fileObj = pickedFile ? await readFileAsBase64(pickedFile) : null;
+      if (btn) btn.disabled = true;
+      if (progBox) progBox.classList.remove('hidden');
+
+      const res = await postWithUploadProgress(
+        `/api/tasks/${taskId}/submit`,
+        {
           deliverable_summary: document.getElementById('subSummary').value.trim(),
           submission_notes: document.getElementById('subNotes').value.trim(),
           file_name: fileObj ? fileObj.name : '',
@@ -774,18 +815,23 @@
           edit_history_summary: document.getElementById('subProcessLog').value.trim(),
           github_pr_url: document.getElementById('subPrUrl').value.trim(),
           time_spent_minutes: Number(document.getElementById('subTimeMin').value || 30)
+        },
+        (pct) => {
+          if (progBar) progBar.style.width = `${pct}%`;
+          if (progTxt) progTxt.textContent = pct >= 100 ? 'Running AI verification...' : `Uploading... ${pct}%`;
         }
-      });
+      );
       showToast(
         res.verification?.ai_flag_triggered
-          ? `Submitted! AI Flagged (>30% AI signal) — Score ${res.verification.total_score}/100.`
-          : `Submitted & AI Verified cleanly (${res.verification?.total_score || 0}/100)!`,
+          ? `Uploaded! AI Flagged (>30% AI signal) — Score ${res.verification.total_score}/100.`
+          : `Uploaded & AI Verified cleanly (${res.verification?.total_score || 0}/100)!`,
         4500
       );
       await loadActiveTabData();
       await refreshNotifications();
       await window.openTaskDetailModal(taskId);
     } catch (err) {
+      if (btn) btn.disabled = false;
       showToast(err.message);
     }
   };

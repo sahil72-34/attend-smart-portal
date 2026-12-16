@@ -57,7 +57,7 @@ function initConnection() {
         keepAlive: true,
         max: process.env.VERCEL ? 5 : 15,
         idleTimeoutMillis: 20000,
-        connectionTimeoutMillis: 10000
+        connectionTimeoutMillis: 20000
       });
       // Prevent idle Supabase/PG socket resets (ECONNRESET) from crashing the Node process
       pgPool.on('error', (err) => {
