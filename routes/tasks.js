@@ -413,10 +413,35 @@ router.get('/employee-profile/:empCode', authenticate, async (req, res) => {
     ]);
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const subsByTask = new Map();
+    for (const s of submissions) {
+      if (!subsByTask.has(s.task_id)) subsByTask.set(s.task_id, []);
+      subsByTask.get(s.task_id).push(s);
+    }
+
+    const empStrikes = Number(employee?.late_task_strikes || 0);
     const allTasks = rawTasks.map((t) => {
-      const h = hydrateTask(t);
+      const h = hydrateTask(t, empStrikes);
       const prj = t.project_id ? projectMap.get(t.project_id) : null;
-      return { ...h, project_name: prj ? prj.name : '' };
+      const taskSubs = subsByTask.get(t.id) || [];
+      const latestSub = taskSubs[0] || null;
+      return {
+        ...h,
+        project_name: prj ? prj.name : '',
+        submission_count: taskSubs.length,
+        latest_submission: latestSub,
+        uploaded_files: taskSubs
+          .filter((s) => s.file_name)
+          .map((s) => ({
+            submission_id: s.id,
+            version_number: s.version_number,
+            file_name: s.file_name,
+            file_mime: s.file_mime,
+            file_size_bytes: s.file_size_bytes,
+            submitted_at: s.submitted_at
+          })),
+        completed_at_display: t.actual_completed_at || latestSub?.submitted_at || ''
+      };
     });
 
     const filteredTasks = allTasks.filter((t) => {
@@ -442,6 +467,7 @@ router.get('/employee-profile/:empCode', authenticate, async (req, res) => {
       verifications
     });
 
+    const totalMinutesWorked = allTasks.reduce((acc, t) => acc + Number(t.time_spent_minutes || 0), 0);
     const summary = {
       assigned: allTasks.length,
       completed: allTasks.filter((t) => t.status === 'approved').length,
@@ -450,6 +476,8 @@ router.get('/employee-profile/:empCode', authenticate, async (req, res) => {
       rejected: allTasks.filter((t) => ['rejected', 'needs_revision'].includes(t.status)).length,
       delayed: allTasks.filter((t) => t.is_delayed).length,
       flagged_ai: verifications.filter((v) => v.ai_flag_triggered).length,
+      files_uploaded: submissions.filter((s) => s.file_name).length,
+      total_time_minutes: totalMinutesWorked,
       attendance_present: attendance.filter((a) => ['present', 'late', 'wfh', 'half_day'].includes(a.status)).length,
       attendance_absent: attendance.filter((a) => a.status === 'absent').length
     };
@@ -973,6 +1001,305 @@ router.patch('/:id/reassign', authenticate, requireRole('admin', 'super_admin', 
   }
 });
 
+/**
+ * Shared helper that validates deliverable content, persists task submission + document mirror,
+ * executes AI verification, updates task & employee scores, and emits notifications/audits.
+ */
+async function processTaskSubmission({ req, task, empRow, body, lateUploadWarning = null }) {
+  const taskId = Number(task.id);
+  const deliverableSummary = String(body.deliverable_summary || '').trim();
+  const submissionNotes = String(body.submission_notes || '').trim();
+  const fileName = String(body.file_name || '').trim();
+  const fileMime = String(body.file_mime || 'application/octet-stream').trim();
+  const fileContentBase64 = body.file_content_base64 ? String(body.file_content_base64) : '';
+  const declaredAiPct = Math.max(0, Math.min(100, Number(body.declared_ai_pct ?? 0)));
+  const aiToolsUsed = String(body.ai_tools_used || '').trim();
+  const workProcessLog = String(body.work_process_log || '').trim();
+  const gitCommitRefs = String(body.git_commit_refs || '').trim();
+  const editHistorySummary = String(body.edit_history_summary || '').trim();
+  const githubPrUrl = String(body.github_pr_url || '').trim();
+  const timeSpentMinutes = Math.max(0, Number(body.time_spent_minutes ?? task.time_spent_minutes ?? 30));
+
+  if (!deliverableSummary && !fileName && !githubPrUrl) {
+    return { errorStatus: 400, error: 'Provide a deliverable summary, file upload, or GitHub PR link.' };
+  }
+  if (fileContentBase64 && decodeBase64Size(fileContentBase64) > MAX_UPLOAD_BYTES) {
+    return { errorStatus: 400, error: 'Deliverable file exceeds maximum size of 2.5 MB.' };
+  }
+
+  const hashSource = fileContentBase64 || `${deliverableSummary}|${submissionNotes}|${gitCommitRefs}`;
+  const fileHash = sha256Hex(hashSource);
+  const fileSizeBytes = fileContentBase64 ? decodeBase64Size(fileContentBase64) : Buffer.byteLength(deliverableSummary, 'utf8');
+  const fileTextPreview = extractTextPreview(fileName, fileContentBase64);
+  const nowIso = new Date().toISOString();
+
+  const [priorSubs, sameHashMatches] = await Promise.all([
+    all('SELECT id, version_number, file_hash, submitted_at FROM task_submissions WHERE task_id = ? ORDER BY version_number DESC', [taskId]),
+    all('SELECT id, task_id, employee_code FROM task_submissions WHERE file_hash = ? AND file_hash != ?', [fileHash, ''])
+  ]);
+
+  if (priorSubs.length && priorSubs[0].file_hash === fileHash && (Date.now() - Date.parse(priorSubs[0].submitted_at || 0)) < 15000) {
+    return { errorStatus: 409, error: 'Duplicate submission detected for the same content.' };
+  }
+
+  const versionNumber = priorSubs.length ? Number(priorSubs[0].version_number) + 1 : 1;
+
+  const subIns = await insert(
+    `INSERT INTO task_submissions (
+      task_id, employee_code, version_number, submission_notes, deliverable_summary,
+      file_name, file_mime, file_size_bytes, file_hash, file_content_base64, file_text_preview,
+      declared_ai_pct, ai_tools_used, work_process_log, git_commit_refs, edit_history_summary,
+      github_pr_url, time_spent_minutes, submitted_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      taskId, task.assigned_to_code, versionNumber, submissionNotes, deliverableSummary,
+      fileName, fileMime, fileSizeBytes, fileHash, fileContentBase64 || null, fileTextPreview,
+      declaredAiPct, aiToolsUsed, workProcessLog, gitCommitRefs, editHistorySummary,
+      githubPrUrl, timeSpentMinutes, nowIso
+    ]
+  );
+  const submissionId = subIns.id;
+
+  if (fileName && fileContentBase64) {
+    await insert(
+      `INSERT INTO company_documents (
+        title, category, department, project_id, task_id, employee_code, uploaded_by,
+        access_level, file_name, file_mime, file_size_bytes, file_content_base64
+      ) VALUES (?, 'deliverable', ?, ?, ?, ?, ?, 'team', ?, ?, ?, ?)`,
+      [
+        `${task.title} (v${versionNumber})`,
+        task.department,
+        task.project_id || null,
+        taskId,
+        task.assigned_to_code,
+        req.user.username,
+        fileName,
+        fileMime,
+        fileSizeBytes,
+        fileContentBase64
+      ]
+    );
+  }
+
+  const evaluation = evaluateTaskSubmission({
+    task,
+    submission: {
+      file_name: fileName,
+      file_size_bytes: fileSizeBytes,
+      file_hash: fileHash,
+      file_text_preview: fileTextPreview,
+      deliverable_summary: deliverableSummary,
+      submission_notes: submissionNotes,
+      declared_ai_pct: declaredAiPct,
+      ai_tools_used: aiToolsUsed,
+      work_process_log: workProcessLog,
+      git_commit_refs: gitCommitRefs,
+      edit_history_summary: editHistorySummary,
+      github_pr_url: githubPrUrl,
+      submitted_at: nowIso
+    },
+    sameHashMatches,
+    priorSubmissions: priorSubs
+  });
+
+  const aiAutoApproved = Boolean(evaluation.policy_compliant && !evaluation.ai_flag_triggered && evaluation.total_score >= 70);
+  const aiNeedsRevision = Boolean(!evaluation.ai_flag_triggered && evaluation.total_score < 70);
+  const managerDecision = evaluation.ai_flag_triggered
+    ? 'pending'
+    : (aiAutoApproved ? 'ai_auto_approved' : 'ai_needs_revision');
+  const managerFeedback = evaluation.ai_flag_triggered
+    ? ''
+    : (aiAutoApproved
+      ? `Auto-verified & approved by TEJASKP AI (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%).`
+      : `AI flagged score below 70 (${evaluation.total_score}/100): ${(evaluation.missing_requirements || []).join('; ') || 'Review criteria & resubmit.'}`);
+  const reviewedBy = evaluation.ai_flag_triggered ? null : 'TEJASKP-AI-Verifier';
+  const reviewedAt = evaluation.ai_flag_triggered ? null : nowIso;
+
+  const verifIns = await insert(
+    `INSERT INTO ai_verifications (
+      task_id, submission_id, employee_code, status, total_score, completion_score,
+      accuracy_score, quality_score, originality_score, instruction_score, timeliness_score,
+      declared_ai_pct, estimated_ai_signal_pct, human_contribution_pct, policy_compliant,
+      ai_flag_triggered, confidence_note, evidence_checked_json, completed_requirements_json,
+      missing_requirements_json, mistakes_found_json, suggestions_json,
+      manager_decision, manager_feedback, reviewed_by, reviewed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      taskId, submissionId, task.assigned_to_code, evaluation.status, evaluation.total_score,
+      evaluation.completion_score, evaluation.accuracy_score, evaluation.quality_score,
+      evaluation.originality_score, evaluation.instruction_score, evaluation.timeliness_score,
+      evaluation.declared_ai_pct, evaluation.estimated_ai_signal_pct, evaluation.human_contribution_pct,
+      evaluation.policy_compliant, evaluation.ai_flag_triggered, evaluation.confidence_note,
+      JSON.stringify(evaluation.evidence_checked), JSON.stringify(evaluation.completed_requirements),
+      JSON.stringify(evaluation.missing_requirements), JSON.stringify(evaluation.mistakes_found),
+      JSON.stringify(evaluation.suggestions),
+      managerDecision, managerFeedback, reviewedBy, reviewedAt
+    ]
+  );
+
+  const newTaskStatus = evaluation.ai_flag_triggered
+    ? 'flagged'
+    : (aiAutoApproved ? 'approved' : (aiNeedsRevision ? 'needs_revision' : 'under_review'));
+  const isDelayed = evaluation.is_delayed ? 1 : Number(task.is_delayed || 0);
+  await run(
+    `UPDATE tasks
+     SET status = ?, progress_pct = 100, time_spent_minutes = ?, actual_completed_at = ?,
+         is_delayed = ?, latest_score = ?, latest_ai_status = ?, updated_at = ?
+     WHERE id = ?`,
+    [newTaskStatus, timeSpentMinutes, nowIso, isDelayed, evaluation.total_score, evaluation.status, nowIso, taskId]
+  );
+
+  await recalculateEmployeeScores(task.assigned_to_code);
+
+  if (evaluation.ai_flag_triggered) {
+    await createNotification({
+      employeeCode: task.assigned_to_code,
+      type: 'ai_usage_warning',
+      title: `AI Policy Review Flagged: ${task.title}`,
+      message: `Submission v${versionNumber} scored ${evaluation.total_score}/100 and was flagged for >30% AI signal or missing process trail (Human: ${evaluation.human_contribution_pct}%). Please attach version/commit evidence or await Manager review.`,
+      severity: 'warning'
+    });
+  } else if (aiAutoApproved) {
+    await createNotification({
+      employeeCode: task.assigned_to_code,
+      type: 'submission_verified',
+      title: `AI Auto-Approved: ${task.title}`,
+      message: `Submission v${versionNumber} passed all AI checks (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%) and was automatically approved.`,
+      severity: 'success'
+    });
+  } else {
+    await createNotification({
+      employeeCode: task.assigned_to_code,
+      type: 'submission_verified',
+      title: `AI Checked (${evaluation.total_score}/100) — Revision Suggested: ${task.title}`,
+      message: managerFeedback,
+      severity: 'warning'
+    });
+  }
+
+  await createNotification({
+    targetRole: 'manager',
+    employeeCode: task.assigned_to_code,
+    type: evaluation.ai_flag_triggered ? 'ai_usage_flagged' : 'task_awaiting_review',
+    title: evaluation.ai_flag_triggered
+      ? `AI Policy Flag (>30% AI): ${task.assigned_to_name}`
+      : `AI ${aiAutoApproved ? 'Auto-Approved' : 'Checked'}: ${task.assigned_to_name}`,
+    message: `${task.assigned_to_name} submitted "${task.title}" v${versionNumber} • Score ${evaluation.total_score}/100 • AI Signal ${evaluation.estimated_ai_signal_pct}%.`,
+    severity: evaluation.ai_flag_triggered ? 'danger' : 'info'
+  });
+
+  await logAudit({
+    req,
+    action: 'TASK_SUBMITTED_AND_VERIFIED',
+    entityType: 'task',
+    entityId: taskId,
+    details: {
+      versionNumber,
+      score: evaluation.total_score,
+      aiStatus: evaluation.status,
+      declaredAiPct,
+      flagged: Boolean(evaluation.ai_flag_triggered)
+    }
+  });
+  broadcastSyncEvent('tasks_updated', { taskId });
+
+  const [updatedTask, verification] = await Promise.all([
+    get('SELECT * FROM tasks WHERE id = ?', [taskId]),
+    get('SELECT * FROM ai_verifications WHERE id = ?', [verifIns.id])
+  ]);
+
+  return {
+    status: 201,
+    payload: {
+      task: hydrateTask(updatedTask, Number(empRow?.late_task_strikes || 0) + (lateUploadWarning ? 1 : 0)),
+      submission_id: submissionId,
+      verification: hydrateVerification(verification),
+      late_upload_warning: lateUploadWarning
+    }
+  };
+}
+
+// Allows employees to log and upload completed daily/ad-hoc work directly from their Dashboard
+router.post('/self-work', authenticate, async (req, res) => {
+  try {
+    const empCode = isEmployeeRole(req.user.role)
+      ? String(req.user.employee_code || '').trim()
+      : String(req.body.employee_code || req.user.employee_code || '').trim();
+    if (!empCode) {
+      return res.status(400).json({ error: 'Employee account code is required to log self work.' });
+    }
+    const empRow = await get('SELECT * FROM employees WHERE emp_code = ?', [empCode]);
+    if (!empRow) {
+      return res.status(404).json({ error: 'Employee profile not found.' });
+    }
+
+    const title = String(req.body.title || '').trim();
+    if (!title) {
+      return res.status(400).json({ error: 'Work title is required.' });
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const startedAt = req.body.started_at ? String(req.body.started_at).trim() : nowIso;
+    const deliverableSummary = String(req.body.deliverable_summary || '').trim();
+    const timeSpentMinutes = Math.max(5, Number(req.body.time_spent_minutes || 60));
+    const expectedHours = Math.max(0.5, Number((timeSpentMinutes / 60).toFixed(2)));
+    const taskCode = `SELF-${Date.now().toString().slice(-6)}`;
+    const remoteFlag = Number(empRow.is_remote) === 1 || empRow.work_mode === 'online' ? 1 : 0;
+
+    const ins = await insert(
+      `INSERT INTO tasks (
+        task_code, project_id, department, required_skill, title, description, instructions,
+        expected_output, evaluation_criteria_json, reference_file_name, reference_file_data,
+        priority, assigned_to_code, assigned_to_name, assigned_by, assigned_at, expected_hours,
+        deadline_at, upload_window_hours, upload_expires_at, is_upload_locked, progress_pct,
+        time_spent_minutes, is_remote_task, github_repo_url, milestone_name, status, latest_ai_status,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, 'medium', ?, ?, ?, ?, ?, ?, 24, ?, 0, 100, ?, ?, ?, 'Employee Self-Log', 'in_progress', 'not_submitted', ?, ?)`,
+      [
+        taskCode,
+        req.body.project_id ? Number(req.body.project_id) : null,
+        String(req.body.department || empRow.department || 'General').trim(),
+        String(req.body.required_skill || empRow.primary_skill || empRow.department || 'General').trim(),
+        title,
+        deliverableSummary || `Self-logged employee work: ${title}`,
+        'Employee self-logged daily work deliverable',
+        deliverableSummary || 'Completed deliverable uploaded from Employee Dashboard',
+        JSON.stringify(['Work completeness', 'Original contribution', 'Deliverable uploaded']),
+        empRow.emp_code,
+        empRow.name,
+        req.user.username,
+        startedAt,
+        expectedHours,
+        nowIso,
+        new Date(now.getTime() + 24 * 3600000).toISOString(),
+        timeSpentMinutes,
+        remoteFlag,
+        String(req.body.github_pr_url || '').trim(),
+        nowIso,
+        nowIso
+      ]
+    );
+
+    const createdTask = await get('SELECT * FROM tasks WHERE id = ?', [ins.id]);
+    const result = await processTaskSubmission({
+      req,
+      task: createdTask,
+      empRow,
+      body: req.body,
+      lateUploadWarning: null
+    });
+    if (result.errorStatus) {
+      await run('DELETE FROM tasks WHERE id = ?', [ins.id]);
+      return res.status(result.errorStatus).json({ error: result.error });
+    }
+    return res.status(result.status).json(result.payload);
+  } catch (err) {
+    console.error('[Self Work Upload Error]', err);
+    res.status(500).json({ error: 'Failed to log and upload self work.' });
+  }
+});
+
 router.post('/:id/submit', authenticate, async (req, res) => {
   try {
     const taskId = Number(req.params.id);
@@ -1088,218 +1415,11 @@ router.post('/:id/submit', authenticate, async (req, res) => {
       });
     }
 
-    const deliverableSummary = String(req.body.deliverable_summary || '').trim();
-    const submissionNotes = String(req.body.submission_notes || '').trim();
-    const fileName = String(req.body.file_name || '').trim();
-    const fileMime = String(req.body.file_mime || 'application/octet-stream').trim();
-    const fileContentBase64 = req.body.file_content_base64 ? String(req.body.file_content_base64) : '';
-    const declaredAiPct = Math.max(0, Math.min(100, Number(req.body.declared_ai_pct ?? 0)));
-    const aiToolsUsed = String(req.body.ai_tools_used || '').trim();
-    const workProcessLog = String(req.body.work_process_log || '').trim();
-    const gitCommitRefs = String(req.body.git_commit_refs || '').trim();
-    const editHistorySummary = String(req.body.edit_history_summary || '').trim();
-    const githubPrUrl = String(req.body.github_pr_url || '').trim();
-    const timeSpentMinutes = Math.max(0, Number(req.body.time_spent_minutes ?? task.time_spent_minutes ?? 30));
-
-    if (!deliverableSummary && !fileName && !githubPrUrl) {
-      return res.status(400).json({ error: 'Provide a deliverable summary, file upload, or GitHub PR link.' });
+    const result = await processTaskSubmission({ req, task, empRow, body: req.body, lateUploadWarning });
+    if (result.errorStatus) {
+      return res.status(result.errorStatus).json({ error: result.error });
     }
-    if (fileContentBase64 && decodeBase64Size(fileContentBase64) > MAX_UPLOAD_BYTES) {
-      return res.status(400).json({ error: 'Deliverable file exceeds maximum size of 2.5 MB.' });
-    }
-
-    const hashSource = fileContentBase64 || `${deliverableSummary}|${submissionNotes}|${gitCommitRefs}`;
-    const fileHash = sha256Hex(hashSource);
-    const fileSizeBytes = fileContentBase64 ? decodeBase64Size(fileContentBase64) : Buffer.byteLength(deliverableSummary, 'utf8');
-    const fileTextPreview = extractTextPreview(fileName, fileContentBase64);
-    const nowIso = new Date().toISOString();
-
-    const [priorSubs, sameHashMatches] = await Promise.all([
-      all('SELECT id, version_number, file_hash, submitted_at FROM task_submissions WHERE task_id = ? ORDER BY version_number DESC', [taskId]),
-      all('SELECT id, task_id, employee_code FROM task_submissions WHERE file_hash = ? AND file_hash != ?', [fileHash, ''])
-    ]);
-
-    // Prevent rapid duplicate identical submissions on the same task
-    if (priorSubs.length && priorSubs[0].file_hash === fileHash && (Date.now() - Date.parse(priorSubs[0].submitted_at || 0)) < 15000) {
-      return res.status(409).json({ error: 'Duplicate submission detected for the same content.' });
-    }
-
-    const versionNumber = priorSubs.length ? Number(priorSubs[0].version_number) + 1 : 1;
-
-    const subIns = await insert(
-      `INSERT INTO task_submissions (
-        task_id, employee_code, version_number, submission_notes, deliverable_summary,
-        file_name, file_mime, file_size_bytes, file_hash, file_content_base64, file_text_preview,
-        declared_ai_pct, ai_tools_used, work_process_log, git_commit_refs, edit_history_summary,
-        github_pr_url, time_spent_minutes, submitted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        taskId, task.assigned_to_code, versionNumber, submissionNotes, deliverableSummary,
-        fileName, fileMime, fileSizeBytes, fileHash, fileContentBase64 || null, fileTextPreview,
-        declaredAiPct, aiToolsUsed, workProcessLog, gitCommitRefs, editHistorySummary,
-        githubPrUrl, timeSpentMinutes, nowIso
-      ]
-    );
-    const submissionId = subIns.id;
-
-    // Mirror uploaded deliverable into Company Document Management
-    if (fileName && fileContentBase64) {
-      await insert(
-        `INSERT INTO company_documents (
-          title, category, department, project_id, task_id, employee_code, uploaded_by,
-          access_level, file_name, file_mime, file_size_bytes, file_content_base64
-        ) VALUES (?, 'deliverable', ?, ?, ?, ?, ?, 'team', ?, ?, ?, ?)`,
-        [
-          `${task.title} (v${versionNumber})`,
-          task.department,
-          task.project_id || null,
-          taskId,
-          task.assigned_to_code,
-          req.user.username,
-          fileName,
-          fileMime,
-          fileSizeBytes,
-          fileContentBase64
-        ]
-      );
-    }
-
-    const evaluation = evaluateTaskSubmission({
-      task,
-      submission: {
-        file_name: fileName,
-        file_size_bytes: fileSizeBytes,
-        file_hash: fileHash,
-        file_text_preview: fileTextPreview,
-        deliverable_summary: deliverableSummary,
-        submission_notes: submissionNotes,
-        declared_ai_pct: declaredAiPct,
-        ai_tools_used: aiToolsUsed,
-        work_process_log: workProcessLog,
-        git_commit_refs: gitCommitRefs,
-        edit_history_summary: editHistorySummary,
-        github_pr_url: githubPrUrl,
-        submitted_at: nowIso
-      },
-      sameHashMatches,
-      priorSubmissions: priorSubs
-    });
-
-    // Full AI Automatic Verification & Decision (Admin can always review/override manually afterward)
-    const aiAutoApproved = Boolean(evaluation.policy_compliant && !evaluation.ai_flag_triggered && evaluation.total_score >= 70);
-    const aiNeedsRevision = Boolean(!evaluation.ai_flag_triggered && evaluation.total_score < 70);
-    const managerDecision = evaluation.ai_flag_triggered
-      ? 'pending'
-      : (aiAutoApproved ? 'ai_auto_approved' : 'ai_needs_revision');
-    const managerFeedback = evaluation.ai_flag_triggered
-      ? ''
-      : (aiAutoApproved
-        ? `Auto-verified & approved by TEJASKP AI (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%).`
-        : `AI flagged score below 70 (${evaluation.total_score}/100): ${(evaluation.missing_requirements || []).join('; ') || 'Review criteria & resubmit.'}`);
-    const reviewedBy = evaluation.ai_flag_triggered ? null : 'TEJASKP-AI-Verifier';
-    const reviewedAt = evaluation.ai_flag_triggered ? null : nowIso;
-
-    const verifIns = await insert(
-      `INSERT INTO ai_verifications (
-        task_id, submission_id, employee_code, status, total_score, completion_score,
-        accuracy_score, quality_score, originality_score, instruction_score, timeliness_score,
-        declared_ai_pct, estimated_ai_signal_pct, human_contribution_pct, policy_compliant,
-        ai_flag_triggered, confidence_note, evidence_checked_json, completed_requirements_json,
-        missing_requirements_json, mistakes_found_json, suggestions_json,
-        manager_decision, manager_feedback, reviewed_by, reviewed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        taskId, submissionId, task.assigned_to_code, evaluation.status, evaluation.total_score,
-        evaluation.completion_score, evaluation.accuracy_score, evaluation.quality_score,
-        evaluation.originality_score, evaluation.instruction_score, evaluation.timeliness_score,
-        evaluation.declared_ai_pct, evaluation.estimated_ai_signal_pct, evaluation.human_contribution_pct,
-        evaluation.policy_compliant, evaluation.ai_flag_triggered, evaluation.confidence_note,
-        JSON.stringify(evaluation.evidence_checked), JSON.stringify(evaluation.completed_requirements),
-        JSON.stringify(evaluation.missing_requirements), JSON.stringify(evaluation.mistakes_found),
-        JSON.stringify(evaluation.suggestions),
-        managerDecision, managerFeedback, reviewedBy, reviewedAt
-      ]
-    );
-
-    const newTaskStatus = evaluation.ai_flag_triggered
-      ? 'flagged'
-      : (aiAutoApproved ? 'approved' : (aiNeedsRevision ? 'needs_revision' : 'under_review'));
-    const isDelayed = evaluation.is_delayed ? 1 : Number(task.is_delayed || 0);
-    await run(
-      `UPDATE tasks
-       SET status = ?, progress_pct = 100, time_spent_minutes = ?, actual_completed_at = ?,
-           is_delayed = ?, latest_score = ?, latest_ai_status = ?, updated_at = ?
-       WHERE id = ?`,
-      [newTaskStatus, timeSpentMinutes, nowIso, isDelayed, evaluation.total_score, evaluation.status, nowIso, taskId]
-    );
-
-    await recalculateEmployeeScores(task.assigned_to_code);
-
-    // Notify Employee
-    if (evaluation.ai_flag_triggered) {
-      await createNotification({
-        employeeCode: task.assigned_to_code,
-        type: 'ai_usage_warning',
-        title: `AI Policy Review Flagged: ${task.title}`,
-        message: `Submission v${versionNumber} scored ${evaluation.total_score}/100 and was flagged for >30% AI signal or missing process trail (Human: ${evaluation.human_contribution_pct}%). Please attach version/commit evidence or await Manager review.`,
-        severity: 'warning'
-      });
-    } else if (aiAutoApproved) {
-      await createNotification({
-        employeeCode: task.assigned_to_code,
-        type: 'submission_verified',
-        title: `AI Auto-Approved: ${task.title}`,
-        message: `Submission v${versionNumber} passed all AI checks (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%) and was automatically approved.`,
-        severity: 'success'
-      });
-    } else {
-      await createNotification({
-        employeeCode: task.assigned_to_code,
-        type: 'submission_verified',
-        title: `AI Checked (${evaluation.total_score}/100) — Revision Suggested: ${task.title}`,
-        message: managerFeedback,
-        severity: 'warning'
-      });
-    }
-
-    // Notify Managers / Admins
-    await createNotification({
-      targetRole: 'manager',
-      employeeCode: task.assigned_to_code,
-      type: evaluation.ai_flag_triggered ? 'ai_usage_flagged' : 'task_awaiting_review',
-      title: evaluation.ai_flag_triggered
-        ? `AI Policy Flag (>30% AI): ${task.assigned_to_name}`
-        : `AI ${aiAutoApproved ? 'Auto-Approved' : 'Checked'}: ${task.assigned_to_name}`,
-      message: `${task.assigned_to_name} submitted "${task.title}" v${versionNumber} • Score ${evaluation.total_score}/100 • AI Signal ${evaluation.estimated_ai_signal_pct}%.`,
-      severity: evaluation.ai_flag_triggered ? 'danger' : 'info'
-    });
-
-    await logAudit({
-      req,
-      action: 'TASK_SUBMITTED_AND_VERIFIED',
-      entityType: 'task',
-      entityId: taskId,
-      details: {
-        versionNumber,
-        score: evaluation.total_score,
-        aiStatus: evaluation.status,
-        declaredAiPct,
-        flagged: Boolean(evaluation.ai_flag_triggered)
-      }
-    });
-    broadcastSyncEvent('tasks_updated', { taskId });
-
-    const [updatedTask, verification] = await Promise.all([
-      get('SELECT * FROM tasks WHERE id = ?', [taskId]),
-      get('SELECT * FROM ai_verifications WHERE id = ?', [verifIns.id])
-    ]);
-
-    res.status(201).json({
-      task: hydrateTask(updatedTask, Number(empRow?.late_task_strikes || 0) + (lateUploadWarning ? 1 : 0)),
-      submission_id: submissionId,
-      verification: hydrateVerification(verification),
-      late_upload_warning: lateUploadWarning
-    });
+    return res.status(result.status).json(result.payload);
   } catch (err) {
     console.error('[Submit Task Error]', err);
     res.status(500).json({ error: 'Failed to submit task deliverable.' });

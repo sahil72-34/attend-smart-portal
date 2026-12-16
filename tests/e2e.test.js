@@ -1270,3 +1270,37 @@ test('16. Online daily task 24h/42h upload window lock, 2 late submission chance
   assert.equal(assignOnline.status, 201);
   assert.ok(assignOnline.data.count >= 2);
 });
+
+test('17. Employee dashboard self-work file upload & Admin click-name work timeline history', async () => {
+  const admin = await loginAs('admin', 'NewAdminPassword@123');
+  const dishant = await loginAs('dishant', 'dishant@1234');
+  const empCode = dishant.user.employee_code;
+  const startedAt = new Date(Date.now() - 2 * 3600000).toISOString();
+  const b64 = Buffer.from('Dishant daily UI report and test checklist verification complete.', 'utf8').toString('base64');
+
+  const selfUp = await reqJson('/api/tasks/self-work', {
+    method: 'POST',
+    cookie: dishant.cookie,
+    body: {
+      title: 'Dashboard UI Audit & Bug Fix',
+      deliverable_summary: 'Verified responsive mobile cards and fixed table spacing.',
+      started_at: startedAt,
+      time_spent_minutes: 95,
+      declared_ai_pct: 10,
+      file_name: 'ui-audit-report.txt',
+      file_mime: 'text/plain',
+      file_content_base64: `data:text/plain;base64,${b64}`
+    }
+  });
+  assert.equal(selfUp.status, 201);
+  assert.equal(selfUp.data.task.assigned_to_code, empCode);
+
+  const prof = await reqJson(`/api/tasks/employee-profile/${encodeURIComponent(empCode)}`, { cookie: admin.cookie });
+  assert.equal(prof.status, 200);
+  assert.ok(prof.data.summary.files_uploaded >= 1);
+  assert.ok(prof.data.summary.total_time_minutes >= 95);
+  const selfTask = prof.data.tasks.find((t) => t.id === selfUp.data.task.id);
+  assert.ok(selfTask, 'Self-logged task should appear when Admin clicks employee name');
+  assert.ok(selfTask.completed_at_display);
+  assert.equal(selfTask.uploaded_files[0].file_name, 'ui-audit-report.txt');
+});

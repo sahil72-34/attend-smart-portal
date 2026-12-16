@@ -272,6 +272,7 @@ function configureRoleUI() {
   const isGuard = u.role === 'guard';
 
   document.getElementById('employeeQuickCard').classList.toggle('hidden', !isEmployee);
+  document.getElementById('employeeWorkUploadCard')?.classList.toggle('hidden', !isEmployee);
   document.getElementById('adminLiveLocationsCard').classList.toggle('hidden', !isManager);
   document.getElementById('guardQuickCard').classList.toggle('hidden', !isGuard);
 
@@ -508,6 +509,7 @@ async function loadDashboard() {
     `;
     renderEmployeeQuickCard(attSummary.todayRecord);
     syncEmployeeLiveLocationMode(attSummary.todayRecord);
+    window.loadEmployeeOverviewWork?.();
   } else if (role === 'guard') {
     const sk = safeDash.kpis;
     kpiWrap.innerHTML = `
@@ -554,7 +556,7 @@ function renderAdminLiveLocations() {
       <div class="live-loc-item ${isDiff ? 'changed' : ''}">
         <div class="live-loc-top">
           <div>
-            <strong>${esc(m.name)} (${esc(m.emp_code)})</strong>
+            <button type="button" class="emp-link-btn" onclick="openEmployeeProfileModal('${esc(m.emp_code)}')" title="View Employee Work & Timeline History">${esc(m.name)} (${esc(m.emp_code)})</button>
             <div class="muted-sm">${esc(m.department)} &bull; ${isOnline ? 'Online Check-In' : 'Off-WiFi Live'} &bull; ${esc(updatedText)}</div>
           </div>
           <span class="badge ${isDiff ? 'badge-red' : isOnline ? 'badge-purple' : 'badge-amber'}">
@@ -1554,7 +1556,7 @@ function renderSafetyHistoryTable() {
     ? state.safetyVerifications.map((sv) => `
       <tr>
         <td data-label="Date & Time">${esc(sv.verification_date)} <span class="muted-sm">${esc(sv.verification_time)}</span></td>
-        <td data-label="Employee"><strong>${esc(sv.employee_code)}</strong> ${esc(sv.employee_name || '')}</td>
+        <td data-label="Employee"><strong>${esc(sv.employee_code)}</strong> ${isManager && sv.employee_code ? `<button type="button" class="emp-link-btn" onclick="openEmployeeProfileModal('${esc(sv.employee_code)}')">${esc(sv.employee_name || sv.employee_code)}</button>` : esc(sv.employee_name || '')}</td>
         <td data-label="Vehicle">${esc(sv.vehicle_number)} <span class="muted-sm">(${esc(sv.vehicle_type)})</span></td>
         <td data-label="Check">${esc(sv.check_type.toUpperCase())}</td>
         <td data-label="Status"><span class="badge ${Number(sv.compliant) ? 'badge-green' : 'badge-red'}">${esc(sv.status_label)}</span></td>
@@ -2093,7 +2095,7 @@ async function loadMembersAndUsersTab() {
   document.getElementById('usersTableBody').innerHTML = state.users.map((u) => `
     <tr>
       <td data-label="Username"><strong>${esc(u.username)}</strong></td>
-      <td data-label="Full Name">${esc(u.full_name)}</td>
+      <td data-label="Full Name">${u.employee_code ? `<button type="button" class="emp-link-btn" onclick="openEmployeeProfileModal('${esc(u.employee_code)}')">${esc(u.full_name)}</button>` : esc(u.full_name)}</td>
       <td data-label="Role"><span class="badge badge-blue">${esc(u.role.toUpperCase())}</span></td>
       <td data-label="Emp ID">${esc(u.employee_code || '-')}</td>
       <td data-label="Last Login">${u.last_login ? esc(u.last_login.slice(0, 16).replace('T', ' ')) : 'Never'}</td>

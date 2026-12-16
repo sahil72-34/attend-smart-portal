@@ -28,10 +28,10 @@
   <!-- Leaflet for Interactive Home & Admin GPS Maps -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="style.css?v=29" />
-  <script defer src="script.js?v=29"></script>
-  <script defer src="ai-workspace.js?v=29"></script>
-  <script defer src="gps-portal.js?v=29"></script>
+  <link rel="stylesheet" href="style.css?v=30" />
+  <script defer src="script.js?v=30"></script>
+  <script defer src="ai-workspace.js?v=30"></script>
+  <script defer src="gps-portal.js?v=30"></script>
 </head>
 <body>
 
@@ -290,6 +290,44 @@
               <a id="empOpenMapLink" href="#" target="_blank" rel="noopener" class="btn-outline-sm hidden" style="text-decoration: none;">
                 <i class="fa-solid fa-map-location-dot"></i> View Map
               </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Employee Quick Work & File Upload Card (shown on Employee Dashboard) -->
+        <div id="employeeWorkUploadCard" class="card-box form-pad hidden" style="margin-bottom: 20px;">
+          <div class="card-head-row" style="margin-bottom: 12px;">
+            <div>
+              <h3><i class="fa-solid fa-file-arrow-up"></i> My Work &amp; File Upload</h3>
+              <p class="sub-text" style="margin: 2px 0 0;">Upload your completed work files, track timing, and inspect AI verification scores directly from your dashboard.</p>
+            </div>
+            <div class="toolbar-actions">
+              <button type="button" id="empDashWorkRefreshBtn" class="btn-outline-sm">
+                <i class="fa-solid fa-rotate"></i> Refresh
+              </button>
+              <button type="button" id="empDashOpenMyWorkBtn" class="btn-outline-sm">
+                <i class="fa-solid fa-briefcase"></i> Full My Work
+              </button>
+            </div>
+          </div>
+
+          <div class="emp-dash-upload-bar">
+            <select id="empDashTaskSelect" aria-label="Select Task or Daily Self Work">
+              <option value="__SELF__">+ Log &amp; Upload Self Daily Work (Create &amp; Submit Now)</option>
+            </select>
+            <button type="button" id="empDashUploadBtn" class="btn-primary">
+              <i class="fa-solid fa-cloud-arrow-up"></i> Upload Work File
+            </button>
+          </div>
+
+          <div id="empDashWorkSplit" class="ai-split-2" style="margin-top: 14px;">
+            <div>
+              <h4 style="margin: 0 0 8px;"><i class="fa-solid fa-list-check"></i> Assigned &amp; Active Work</h4>
+              <div id="empDashTasksList" class="ai-history-list"></div>
+            </div>
+            <div>
+              <h4 style="margin: 0 0 8px;"><i class="fa-solid fa-folder-open"></i> My Uploaded Files &amp; History</h4>
+              <div id="empDashSubmissionsList" class="ai-history-list"></div>
             </div>
           </div>
         </div>

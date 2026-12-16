@@ -45,6 +45,31 @@
     a.remove();
   }
 
+  function formatShortDt(iso) {
+    if (!iso) return '-';
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return String(iso).slice(0, 16).replace('T', ' ');
+    try {
+      return new Intl.DateTimeFormat('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      }).format(new Date(ms));
+    } catch {
+      return String(iso).slice(0, 16).replace('T', ' ');
+    }
+  }
+
+  function formatDurationMin(mins) {
+    const m = Math.max(0, Math.round(Number(mins || 0)));
+    if (!m) return '0m';
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return h > 0 ? (rem > 0 ? `${h}h ${rem}m` : `${h}h`) : `${rem}m`;
+  }
+
   function formatTaskStatusBadge(status) {
     const map = {
       pending: ['badge-muted', 'Pending'],
@@ -727,6 +752,197 @@
   document.getElementById('myWorkStatusFilter')?.addEventListener('change', () => window.loadMyWorkTab());
   document.getElementById('myWorkRefreshBtn')?.addEventListener('click', () => window.loadMyWorkTab());
 
+  window.loadEmployeeOverviewWork = async function () {
+    const card = document.getElementById('employeeWorkUploadCard');
+    if (!card || card.classList.contains('hidden')) return;
+    try {
+      const res = await api('/api/tasks/my-dashboard');
+      aiState.myDashboard = res;
+      const tasks = res.tasks || [];
+      const submissions = res.submissions || [];
+
+      const sel = document.getElementById('empDashTaskSelect');
+      if (sel) {
+        const submittable = tasks.filter((t) => t.status !== 'approved' && !t.effective_upload_locked);
+        const taskOpts = submittable.map((t) =>
+          `<option value="${t.id}">[${esc(t.task_code)}] ${esc(t.title)} (Due: ${esc(formatShortDt(t.deadline_at))})</option>`
+        ).join('');
+        sel.innerHTML = `${taskOpts}<option value="__SELF__">+ Log &amp; Upload Self Daily Work (Create &amp; Submit Now)</option>`;
+      }
+
+      const taskListEl = document.getElementById('empDashTasksList');
+      if (taskListEl) {
+        taskListEl.innerHTML = tasks.length
+          ? tasks.slice(0, 6).map((t) => `
+            <div class="ai-hist-item">
+              <div class="ai-task-top">
+                <div>
+                  <strong>${esc(t.task_code)}: ${esc(t.title)}</strong>
+                  <div class="emp-time-chips">
+                    <span class="emp-time-chip"><i class="fa-regular fa-calendar-plus"></i> Assigned: ${esc(formatShortDt(t.assigned_at || t.created_at))}</span>
+                    <span class="emp-time-chip"><i class="fa-regular fa-clock"></i> ${t.actual_completed_at ? `Done: ${esc(formatShortDt(t.actual_completed_at))}` : `Due: ${esc(formatShortDt(t.deadline_at))}`}</span>
+                  </div>
+                </div>
+                <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                  ${formatTaskStatusBadge(t.status)}
+                  ${t.latest_score !== null && t.latest_score !== undefined ? `<span class="badge badge-blue">${t.latest_score}/100</span>` : ''}
+                </div>
+              </div>
+              <div class="toolbar-actions" style="margin-top:8px;">
+                <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${t.id})">Details</button>
+                ${t.status !== 'approved' && !t.effective_upload_locked ? `
+                  <button type="button" class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="openSubmitWorkModal(${t.id})">
+                    <i class="fa-solid fa-upload"></i> Upload File
+                  </button>` : ''}
+                ${t.effective_upload_locked ? `<span class="badge badge-red"><i class="fa-solid fa-lock"></i> Locked</span>` : ''}
+              </div>
+            </div>
+          `).join('')
+          : `<p class="muted-sm">No assigned tasks yet. Use <strong>Upload Work File</strong> above to log &amp; upload your daily work anytime.</p>`;
+      }
+
+      const subListEl = document.getElementById('empDashSubmissionsList');
+      if (subListEl) {
+        subListEl.innerHTML = submissions.length
+          ? submissions.slice(0, 6).map((sub) => {
+            const v = sub.verification;
+            return `
+              <div class="ai-hist-item">
+                <div class="ai-task-top">
+                  <div>
+                    <strong>${esc(sub.task_title || sub.task_code)}</strong> <span class="badge badge-blue">v${sub.version_number}</span>
+                    <div class="emp-time-chips">
+                      <span class="emp-time-chip"><i class="fa-regular fa-clock"></i> Uploaded: ${esc(formatShortDt(sub.submitted_at))}</span>
+                      <span class="emp-time-chip"><i class="fa-solid fa-stopwatch"></i> ${esc(formatDurationMin(sub.time_spent_minutes))}</span>
+                    </div>
+                  </div>
+                  ${v ? `<span class="badge ${v.ai_flag_triggered ? 'badge-red' : 'badge-green'}">${v.total_score}/100</span>` : ''}
+                </div>
+                <p class="muted-sm" style="margin:6px 0;">${esc(sub.deliverable_summary || sub.submission_notes || '')}</p>
+                <div class="toolbar-actions">
+                  ${sub.file_name ? `<button type="button" class="btn-outline-sm" onclick="downloadSubmissionFile(${sub.id})"><i class="fa-solid fa-download"></i> ${esc(sub.file_name)}</button>` : ''}
+                  <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${sub.task_id})">AI Report</button>
+                </div>
+              </div>
+            `;
+          }).join('')
+          : `<p class="muted-sm">No work files uploaded yet.</p>`;
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.openSelfWorkUploadModal = function () {
+    const defaultStart = new Date(Date.now() - 3600000).toISOString().slice(0, 16);
+    openModal('Upload Daily Work File — Employee Self-Log', `
+      <p class="muted-sm">Log your completed work, duration, and upload your work file directly from your dashboard.</p>
+      <div class="form-group">
+        <label>Work / Task Title *</label>
+        <input type="text" id="selfWorkTitle" placeholder="e.g. Completed API integration & bug fixes" required />
+      </div>
+      <div class="form-group">
+        <label>Work Summary (What did you complete?)</label>
+        <textarea id="selfWorkSummary" rows="3" placeholder="Describe what was completed today..." required></textarea>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label>Upload Work File (PDF, DOCX, XLSX, PPTX, ZIP, Code, Image)</label>
+          <input type="file" id="selfWorkFileInput" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.py,.js,.ts,.tsx,.jsx,.html,.css,.sql,.json,.txt,.md,.png,.jpg,.jpeg,.webp,image/*" />
+        </div>
+        <div class="form-group">
+          <label>Or Capture Photo Evidence (Camera)</label>
+          <input type="file" id="selfWorkCameraInput" accept="image/*" capture="environment" />
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label>Work Started Time</label>
+          <input type="datetime-local" id="selfWorkStartedAt" value="${defaultStart}" />
+        </div>
+        <div class="form-group">
+          <label>Total Time Spent (Minutes)</label>
+          <input type="number" id="selfWorkTimeMin" min="5" value="60" />
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="form-group">
+          <label>GitHub / Live Project URL (Optional)</label>
+          <input type="url" id="selfWorkPrUrl" placeholder="https://github.com/..." />
+        </div>
+        <div class="form-group">
+          <label>Declared AI Assistance % (0 - 100)</label>
+          <input type="number" id="selfWorkAiPct" min="0" max="100" value="10" />
+        </div>
+      </div>
+      <div id="selfWorkProgressBox" class="hidden">
+        <div class="ai-task-meta-row" style="justify-content:space-between;">
+          <span class="muted-sm" id="selfWorkProgressText">Uploading... 0%</span>
+        </div>
+        <div class="upload-progress-wrap"><div class="upload-progress-bar" id="selfWorkProgressBar"></div></div>
+      </div>
+      <button type="button" id="selfWorkSubmitBtn" class="btn-primary btn-full" onclick="submitSelfWorkDeliverable()">
+        <i class="fa-solid fa-cloud-arrow-up"></i> Upload Work &amp; Save History
+      </button>
+    `);
+  };
+
+  window.submitSelfWorkDeliverable = async function () {
+    const btn = document.getElementById('selfWorkSubmitBtn');
+    const progBox = document.getElementById('selfWorkProgressBox');
+    const progBar = document.getElementById('selfWorkProgressBar');
+    const progTxt = document.getElementById('selfWorkProgressText');
+    try {
+      const title = document.getElementById('selfWorkTitle')?.value.trim();
+      const summary = document.getElementById('selfWorkSummary')?.value.trim();
+      if (!title) return showToast('Please enter a work title.');
+      const pickedFile = document.getElementById('selfWorkFileInput')?.files?.[0] || document.getElementById('selfWorkCameraInput')?.files?.[0];
+      const fileObj = pickedFile ? await readFileAsBase64(pickedFile) : null;
+      const startVal = document.getElementById('selfWorkStartedAt')?.value;
+      const startedIso = startVal ? new Date(startVal).toISOString() : undefined;
+
+      if (btn) btn.disabled = true;
+      if (progBox) progBox.classList.remove('hidden');
+
+      const res = await postWithUploadProgress(
+        '/api/tasks/self-work',
+        {
+          title,
+          deliverable_summary: summary || title,
+          started_at: startedIso,
+          time_spent_minutes: Number(document.getElementById('selfWorkTimeMin')?.value || 60),
+          github_pr_url: document.getElementById('selfWorkPrUrl')?.value.trim() || '',
+          declared_ai_pct: Number(document.getElementById('selfWorkAiPct')?.value || 0),
+          file_name: fileObj ? fileObj.name : '',
+          file_mime: fileObj ? fileObj.type : 'application/octet-stream',
+          file_content_base64: fileObj ? fileObj.data : ''
+        },
+        (pct) => {
+          if (progBar) progBar.style.width = `${pct}%`;
+          if (progTxt) progTxt.textContent = pct >= 100 ? 'Saving & running AI verification...' : `Uploading... ${pct}%`;
+        }
+      );
+      closeModal();
+      showToast(`Work file uploaded & AI verified (${res.verification?.total_score || 0}/100)!`, 4500);
+      await loadActiveTabData();
+      await refreshNotifications();
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      showToast(err.message, 5000);
+    }
+  };
+
+  document.getElementById('empDashUploadBtn')?.addEventListener('click', () => {
+    const val = document.getElementById('empDashTaskSelect')?.value;
+    if (val && val !== '__SELF__') {
+      window.openSubmitWorkModal(Number(val));
+    } else {
+      window.openSelfWorkUploadModal();
+    }
+  });
+  document.getElementById('empDashWorkRefreshBtn')?.addEventListener('click', () => window.loadEmployeeOverviewWork());
+  document.getElementById('empDashOpenMyWorkBtn')?.addEventListener('click', () => switchTab('myWorkTab'));
+
   /* ==================== REMOTE DIGITAL WORK HUB ==================== */
   window.loadRemoteHubTab = async function () {
     const res = await api('/api/tasks?is_remote_task=true&limit=50');
@@ -1185,11 +1401,11 @@
           </div>
 
           <div class="ai-score-breakdown">
-            <div class="ai-dim-box"><span>Assigned Tasks</span><strong>${sum.assigned || 0}</strong></div>
+            <div class="ai-dim-box"><span>Assigned / Total</span><strong>${sum.assigned || 0}</strong></div>
             <div class="ai-dim-box"><span>Completed</span><strong style="color:#34d399;">${sum.completed || 0}</strong></div>
             <div class="ai-dim-box"><span>Pending / Active</span><strong>${sum.pending || 0}</strong></div>
-            <div class="ai-dim-box"><span>Rejected / Revision</span><strong style="color:#f87171;">${sum.rejected || 0}</strong></div>
-            <div class="ai-dim-box"><span>Delayed Tasks</span><strong style="color:#fbbf24;">${sum.delayed || 0}</strong></div>
+            <div class="ai-dim-box"><span>Uploaded Files</span><strong style="color:#60a5fa;">${sum.files_uploaded ?? (data.submissions || []).length}</strong></div>
+            <div class="ai-dim-box"><span>Total Work Time</span><strong style="color:#fbbf24;">${esc(formatDurationMin(sum.total_time_minutes))}</strong></div>
             <div class="ai-dim-box"><span>Attendance (P / A)</span><strong>${sum.attendance_present || 0} / ${sum.attendance_absent || 0}</strong></div>
           </div>
 
@@ -1210,21 +1426,44 @@
           </div>
 
           <div class="mode-switcher" id="profSubTabBar" style="flex-wrap:wrap;">
-            <button type="button" class="mode-tab active" onclick="switchProfSubTab(this, 'profTabTasks')">Tasks (${(data.tasks || []).length})</button>
+            <button type="button" class="mode-tab active" onclick="switchProfSubTab(this, 'profTabTasks')">Work &amp; Timeline (${(data.tasks || []).length})</button>
             <button type="button" class="mode-tab" onclick="switchProfSubTab(this, 'profTabFiles')">Uploaded Files (${(data.submissions || []).length})</button>
             <button type="button" class="mode-tab" onclick="switchProfSubTab(this, 'profTabSkills')">Skills &amp; Feedback</button>
             <button type="button" class="mode-tab" onclick="switchProfSubTab(this, 'profTabAtt')">Attendance (${(data.attendance_history || []).length})</button>
           </div>
 
           <div id="profTabTasks" class="prof-subpanel">
-            ${(data.tasks || []).length ? data.tasks.map((t) => `
-              <div class="ai-hist-item" style="margin-bottom:8px;cursor:pointer;" onclick="openTaskDetailModal(${t.id})">
-                <div class="ai-task-top">
-                  <div><strong>${esc(t.task_code)}: ${esc(t.title)}</strong><div class="muted-sm">${esc(t.department)}${t.project_name ? ` • ${esc(t.project_name)}` : ''} • Due: ${esc(String(t.deadline_at || '').slice(0, 16).replace('T', ' '))}</div></div>
-                  <div style="display:flex;gap:6px;align-items:center;">${formatTaskStatusBadge(t.status)}${t.latest_score !== null && t.latest_score !== undefined ? `<span class="badge badge-blue">${t.latest_score}/100</span>` : ''}</div>
+            ${(data.tasks || []).length ? data.tasks.map((t) => {
+              const latest = t.latest_submission;
+              const files = Array.isArray(t.uploaded_files) ? t.uploaded_files : [];
+              const workSummary = latest?.deliverable_summary || t.description || '';
+              return `
+                <div class="emp-work-timeline-item">
+                  <div class="ai-task-top">
+                    <div style="cursor:pointer;" onclick="openTaskDetailModal(${t.id})">
+                      <strong>${esc(t.task_code)}: ${esc(t.title)}</strong>
+                      <div class="muted-sm">${esc(t.department)}${t.project_name ? ` &bull; ${esc(t.project_name)}` : ''}</div>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                      ${formatTaskStatusBadge(t.status)}
+                      ${t.latest_score !== null && t.latest_score !== undefined ? `<span class="badge badge-blue">${t.latest_score}/100</span>` : ''}
+                    </div>
+                  </div>
+                  <div class="emp-time-chips">
+                    <span class="emp-time-chip"><i class="fa-regular fa-calendar-plus"></i> Started / Assigned: ${esc(formatShortDt(t.assigned_at || t.created_at))}</span>
+                    <span class="emp-time-chip"><i class="fa-regular fa-calendar-check"></i> Completed / Uploaded: ${esc(t.completed_at_display ? formatShortDt(t.completed_at_display) : 'Ongoing')}</span>
+                    <span class="emp-time-chip"><i class="fa-regular fa-hourglass-half"></i> Deadline: ${esc(formatShortDt(t.deadline_at))}</span>
+                    <span class="emp-time-chip"><i class="fa-solid fa-stopwatch"></i> Time Worked: ${esc(formatDurationMin(t.time_spent_minutes))}</span>
+                  </div>
+                  ${workSummary ? `<p class="muted-sm" style="margin:8px 0 4px;">${esc(workSummary)}</p>` : ''}
+                  <div class="toolbar-actions" style="margin-top:8px;">
+                    <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${t.id})"><i class="fa-solid fa-magnifying-glass-chart"></i> Full Work &amp; AI Report</button>
+                    ${files.map((f) => `<button type="button" class="btn-outline-sm" onclick="downloadSubmissionFile(${f.submission_id})"><i class="fa-solid fa-file-arrow-down"></i> ${esc(f.file_name)} (v${f.version_number})</button>`).join('')}
+                    ${latest?.github_pr_url ? `<a href="${esc(latest.github_pr_url)}" target="_blank" rel="noopener" class="btn-outline-sm" style="text-decoration:none;"><i class="fa-brands fa-github"></i> Link</a>` : ''}
+                  </div>
                 </div>
-              </div>
-            `).join('') : '<p class="muted-sm">No tasks match these filters.</p>'}
+              `;
+            }).join('') : '<p class="muted-sm">No tasks or work entries match these filters.</p>'}
           </div>
 
           <div id="profTabFiles" class="prof-subpanel hidden">
