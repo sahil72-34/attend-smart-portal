@@ -10,4 +10,5 @@ android-apps/build/
 android-apps/app/build/
 android-apps/local.properties
 android-apps/keystore.properties
-android-builds/
+android-builds/*
+!android-builds/*.apk
