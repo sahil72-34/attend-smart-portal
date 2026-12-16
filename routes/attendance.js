@@ -1,6 +1,6 @@
 const express = require('express');
 const { get, all, run, insert } = require('../db');
-const { authenticate, requireRole } = require('../middleware/auth');
+const { authenticate, requireRole, isEmployeeRole } = require('../middleware/auth');
 const { verifyOfficeNetwork } = require('../utils/network');
 const { isValidCoordinates, calculateDistanceMeters, formatDistance } = require('../utils/geo');
 const {
@@ -51,7 +51,7 @@ router.get('/', authenticate, async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (req.user.role === 'employee') {
+    if (isEmployeeRole(req.user.role)) {
       conditions.push('a.employee_code = ?');
       params.push(req.user.employee_code || '__none__');
     } else if (empCodeParam) {
@@ -102,7 +102,7 @@ router.get('/summary', authenticate, async (req, res) => {
     const tz = settings?.timezone || 'Asia/Kolkata';
     const selectedDate = req.query.date || getPartsInTimezone(new Date(), tz).dateStr;
 
-    if (req.user.role === 'employee') {
+    if (isEmployeeRole(req.user.role)) {
       const code = req.user.employee_code || '__none__';
       const myRecords = await all(
         'SELECT * FROM attendance WHERE employee_code = ? ORDER BY date DESC LIMIT 90',
@@ -231,9 +231,9 @@ router.get('/summary', authenticate, async (req, res) => {
   }
 });
 
-router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_admin', 'hr'), async (req, res) => {
+router.post('/check-in', authenticate, requireRole('employee', 'remote_employee', 'admin', 'super_admin', 'hr', 'manager'), async (req, res) => {
   try {
-    const employeeCode = req.user.role === 'employee'
+    const employeeCode = isEmployeeRole(req.user.role)
       ? req.user.employee_code
       : String(req.body.employee_code || req.user.employee_code || '').trim();
 
@@ -491,9 +491,9 @@ router.post('/check-in', authenticate, requireRole('employee', 'admin', 'super_a
   }
 });
 
-router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_admin', 'hr'), async (req, res) => {
+router.post('/check-out', authenticate, requireRole('employee', 'remote_employee', 'admin', 'super_admin', 'hr', 'manager'), async (req, res) => {
   try {
-    const employeeCode = req.user.role === 'employee'
+    const employeeCode = isEmployeeRole(req.user.role)
       ? req.user.employee_code
       : String(req.body.employee_code || req.user.employee_code || '').trim();
 
@@ -563,7 +563,7 @@ router.post('/check-out', authenticate, requireRole('employee', 'admin', 'super_
 });
 
 // Admin / HR manual status marking (records exact marked_time & supports P, A, L, HD, WFH, OL)
-router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr', 'manager'), async (req, res) => {
   try {
     const action = String(req.body.action || 'single');
     const settings = await get('SELECT * FROM office_settings WHERE id = 1');
@@ -736,9 +736,9 @@ router.post('/manual', authenticate, requireRole('admin', 'super_admin', 'hr'), 
   }
 });
 
-router.post('/location-ping', authenticate, requireRole('employee', 'admin', 'super_admin', 'hr'), async (req, res) => {
+router.post('/location-ping', authenticate, requireRole('employee', 'remote_employee', 'admin', 'super_admin', 'hr', 'manager'), async (req, res) => {
   try {
-    const employeeCode = req.user.role === 'employee'
+    const employeeCode = isEmployeeRole(req.user.role)
       ? req.user.employee_code
       : String(req.body.employee_code || req.user.employee_code || '').trim();
 

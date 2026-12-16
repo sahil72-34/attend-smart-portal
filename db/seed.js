@@ -1,17 +1,39 @@
 const bcrypt = require('bcryptjs');
 const { get, all, run, insert } = require('./index');
 
+const SUPPORTED_DEPARTMENTS = [
+  'AI & Machine Learning',
+  'Data Science',
+  'Data Analytics',
+  'Python Development',
+  'Web Development',
+  'Frontend Development',
+  'Backend Development',
+  'Full Stack Development',
+  'App Development',
+  'UI/UX Design',
+  'Graphic Design',
+  'Video Editing',
+  'Digital Marketing',
+  'Software Testing',
+  'Cybersecurity',
+  'Database Management',
+  'Cloud Computing',
+  'General'
+];
+
 const ROLE_DEFINITIONS = [
   {
     role: 'super_admin',
     label: 'Super Admin',
-    description: 'Full platform governance, backups, audit logs, and user role administration',
+    description: 'Full platform governance, backups, audit logs, AI oversight, and user role administration',
     permissions: [
       'attendance:read', 'attendance:write', 'attendance:checkin',
       'employees:read', 'employees:write',
       'vehicles:read', 'vehicles:write',
       'safety:read', 'safety:verify',
       'penalties:read', 'penalties:manage', 'penalties:approve',
+      'tasks:read', 'tasks:write', 'tasks:verify', 'projects:manage', 'documents:manage',
       'reports:read', 'reports:export',
       'settings:read', 'settings:write',
       'users:manage', 'backups:manage', 'audit:read'
@@ -19,17 +41,31 @@ const ROLE_DEFINITIONS = [
   },
   {
     role: 'admin',
-    label: 'Admin',
-    description: 'Manage employees, office timings, network rules, safety monitoring, penalties, and reports',
+    label: 'Company Admin',
+    description: 'Manage employees, projects, AI tasks, attendance, safety, penalties, documents, and reports',
     permissions: [
       'attendance:read', 'attendance:write', 'attendance:checkin',
       'employees:read', 'employees:write',
       'vehicles:read', 'vehicles:write',
       'safety:read', 'safety:verify',
       'penalties:read', 'penalties:manage', 'penalties:approve',
+      'tasks:read', 'tasks:write', 'tasks:verify', 'projects:manage', 'documents:manage',
       'reports:read', 'reports:export',
       'settings:read', 'settings:write',
       'audit:read', 'backups:manage'
+    ]
+  },
+  {
+    role: 'manager',
+    label: 'Manager',
+    description: 'Assign AI tasks, manage team projects, verify deliverables, override AI decisions, and review performance',
+    permissions: [
+      'attendance:read', 'attendance:write', 'attendance:checkin',
+      'employees:read', 'employees:write',
+      'tasks:read', 'tasks:write', 'tasks:verify', 'projects:manage', 'documents:manage',
+      'penalties:read',
+      'reports:read', 'reports:export',
+      'audit:read'
     ]
   },
   {
@@ -41,6 +77,7 @@ const ROLE_DEFINITIONS = [
       'employees:read', 'employees:write',
       'vehicles:read',
       'safety:read',
+      'tasks:read', 'documents:manage',
       'penalties:read', 'penalties:manage', 'penalties:approve',
       'reports:read', 'reports:export',
       'settings:read', 'settings:write'
@@ -59,10 +96,21 @@ const ROLE_DEFINITIONS = [
   {
     role: 'employee',
     label: 'Employee',
-    description: 'Self check-in/out on authorized office network, view attendance, safety & penalty records',
+    description: 'Self check-in/out, complete assigned AI tasks, upload work & view verification reports',
     permissions: [
       'attendance:self', 'attendance:checkin',
+      'tasks:self', 'tasks:submit', 'documents:read',
       'vehicles:self', 'safety:self', 'penalties:self'
+    ]
+  },
+  {
+    role: 'remote_employee',
+    label: 'Remote Employee',
+    description: '100% digital remote workflow — online tasks, GitHub/file submissions, AI checks & optional GPS check-in',
+    permissions: [
+      'attendance:self', 'attendance:checkin',
+      'tasks:self', 'tasks:submit', 'documents:read', 'remote:work',
+      'penalties:self', 'reports:read'
     ]
   }
 ];
@@ -207,6 +255,18 @@ async function seedDatabase() {
     existingUsernames.add('hr');
   }
 
+  // Ensure Department Manager account exists
+  if (!existingUsernames.has('manager')) {
+    const mgrHash = await bcrypt.hash('Manager@123', 10);
+    await insert(
+      `INSERT INTO users (username, email, password_hash, role, full_name, employee_code)
+       VALUES ('manager', 'manager@attendx.local', ?, 'manager', 'Project Manager', NULL)
+       ON CONFLICT (username) DO NOTHING`,
+      [mgrHash]
+    );
+    existingUsernames.add('manager');
+  }
+
   for (const emp of companyEmployees) {
     const nameSlug = makeEmployeeSlug(emp.name, emp.code);
     const defaultPassword = `${nameSlug}@1234`;
@@ -262,4 +322,4 @@ async function seedDatabase() {
   }
 }
 
-module.exports = { seedDatabase, ROLE_DEFINITIONS, makeEmployeeSlug };
+module.exports = { seedDatabase, ROLE_DEFINITIONS, SUPPORTED_DEPARTMENTS, makeEmployeeSlug };

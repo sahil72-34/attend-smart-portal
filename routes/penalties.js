@@ -1,6 +1,6 @@
 const express = require('express');
 const { get, all, run } = require('../db');
-const { authenticate, requireRole } = require('../middleware/auth');
+const { authenticate, requireRole, isEmployeeRole } = require('../middleware/auth');
 const { createNotification, buildWhatsAppLink, broadcastSyncEvent } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
 const { logAudit } = require('../services/audit');
@@ -13,7 +13,7 @@ router.get('/', authenticate, async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (req.user.role === 'employee') {
+    if (isEmployeeRole(req.user.role)) {
       conditions.push('p.employee_code = ?');
       params.push(req.user.employee_code || '__none__');
     } else if (req.query.employee_code) {

@@ -1,0 +1,1226 @@
+/* ==================== AI WORKSPACE, TASKS, PROJECTS, PROFILE & DOCS ==================== */
+(function () {
+  const aiState = {
+    meta: { departments: [], projects: [] },
+    subTab: 'board',
+    page: 1,
+    limit: 12,
+    tasks: [],
+    pagination: { page: 1, total_pages: 1, total: 0 },
+    analytics: null,
+    projects: [],
+    myDashboard: null,
+    documents: [],
+    deptChart: null
+  };
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) return resolve(null);
+      if (file.size > 2.5 * 1024 * 1024) {
+        return reject(new Error('File exceeds maximum size of 2.5 MB.'));
+      }
+      const reader = new FileReader();
+      reader.onload = () => resolve({
+        name: file.name,
+        type: file.type || 'application/octet-stream',
+        size: file.size,
+        data: reader.result
+      });
+      reader.onerror = () => reject(new Error('Failed to read selected file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function triggerBase64Download(fileName, base64Data, mime = 'application/octet-stream') {
+    if (!base64Data) return showToast('No file content available.');
+    const href = String(base64Data).startsWith('data:')
+      ? base64Data
+      : `data:${mime};base64,${base64Data}`;
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = fileName || 'download';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function formatTaskStatusBadge(status) {
+    const map = {
+      pending: ['badge-muted', 'Pending'],
+      in_progress: ['badge-blue', 'In Progress'],
+      under_review: ['badge-purple', 'Under Review'],
+      flagged: ['badge-red', 'AI Flagged (>30%)'],
+      approved: ['badge-green', 'Approved'],
+      needs_revision: ['badge-amber', 'Needs Revision'],
+      rejected: ['badge-red', 'Rejected']
+    };
+    const [cls, label] = map[status] || ['badge-muted', status || 'Unknown'];
+    return `<span class="badge ${cls}">${esc(label)}</span>`;
+  }
+
+  function formatPriorityBadge(priority) {
+    const map = {
+      urgent: 'badge-red',
+      high: 'badge-amber',
+      medium: 'badge-blue',
+      low: 'badge-muted'
+    };
+    return `<span class="badge ${map[priority] || 'badge-muted'}">${esc((priority || 'medium').toUpperCase())}</span>`;
+  }
+
+  function empLinkHtml(empCode, name) {
+    if (!empCode) return esc(name || '-');
+    if (isManagerRole(state.user?.role)) {
+      return `<button type="button" class="emp-link-btn" onclick="openEmployeeProfileModal('${esc(empCode)}')">${esc(name || empCode)}</button>`;
+    }
+    return `<strong>${esc(name || empCode)}</strong>`;
+  }
+
+  function fillDepartmentSelects(depts = []) {
+    const opts = depts.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+    const tskDept = document.getElementById('tskDept');
+    if (tskDept && !tskDept.options.length) {
+      tskDept.innerHTML = opts;
+    }
+    const prjDept = document.getElementById('prjDept');
+    if (prjDept && !prjDept.options.length) {
+      prjDept.innerHTML = opts;
+    }
+    const docDept = document.getElementById('docDept');
+    if (docDept && !docDept.options.length) {
+      docDept.innerHTML = `<option value="General">General</option>${opts}`;
+    }
+    const filterDept = document.getElementById('aiFilterDept');
+    if (filterDept) {
+      const prev = filterDept.value;
+      filterDept.innerHTML = `<option value="">All Departments</option>${opts}`;
+      if (prev) filterDept.value = prev;
+    }
+  }
+
+  function fillProjectSelects(projects = []) {
+    const opts = projects.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.department)})</option>`).join('');
+    const tskPrj = document.getElementById('tskProject');
+    if (tskPrj) {
+      const prev = tskPrj.value;
+      tskPrj.innerHTML = `<option value="">No Specific Project</option>${opts}`;
+      if (prev) tskPrj.value = prev;
+    }
+    const filterPrj = document.getElementById('aiFilterProject');
+    if (filterPrj) {
+      const prev = filterPrj.value;
+      filterPrj.innerHTML = `<option value="">All Projects</option>${opts}`;
+      if (prev) filterPrj.value = prev;
+    }
+  }
+
+  function fillEmployeePickers(employees = []) {
+    const opts = employees.map((e) => {
+      const remoteTag = (Number(e.is_remote) || e.work_mode === 'online') ? ' [Remote]' : '';
+      return `<option value="${esc(e.emp_code)}">${esc(e.name)} (#${esc(e.emp_code)} • ${esc(e.primary_skill || e.department)}${remoteTag})</option>`;
+    }).join('');
+    const a = document.getElementById('tskAssignees');
+    if (a) a.innerHTML = opts;
+    const m = document.getElementById('prjMembers');
+    if (m) m.innerHTML = opts;
+  }
+
+  function defaultTaskDeadlineValue() {
+    const d = new Date(Date.now() + 24 * 3600000);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+
+  /* ==================== SUB-TABS & TASK BOARD (ADMIN/MANAGER) ==================== */
+  document.querySelectorAll('#aiSubTabBar .mode-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      aiState.subTab = btn.dataset.aisub;
+      document.querySelectorAll('#aiSubTabBar .mode-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      document.getElementById('aiSubViewBoard')?.classList.toggle('hidden', aiState.subTab !== 'board');
+      document.getElementById('aiSubViewAssign')?.classList.toggle('hidden', aiState.subTab !== 'assign');
+      document.getElementById('aiSubViewProjects')?.classList.toggle('hidden', aiState.subTab !== 'projects');
+      document.getElementById('aiSubViewAnalytics')?.classList.toggle('hidden', aiState.subTab !== 'analytics');
+    });
+  });
+
+  window.loadAiTasksTab = async function () {
+    const search = document.getElementById('aiTaskSearch')?.value.trim() || '';
+    const dept = document.getElementById('aiFilterDept')?.value || '';
+    const projectId = document.getElementById('aiFilterProject')?.value || '';
+    const status = document.getElementById('aiFilterStatus')?.value || '';
+    const priority = document.getElementById('aiFilterPriority')?.value || '';
+
+    const params = new URLSearchParams({ page: String(aiState.page), limit: String(aiState.limit) });
+    if (search) params.set('q', search);
+    if (dept) params.set('department', dept);
+    if (projectId) params.set('project_id', projectId);
+    if (status) params.set('status', status);
+    if (priority) params.set('priority', priority);
+
+    const [metaRes, tasksRes, analyticsRes, projectsRes, empRes] = await Promise.all([
+      api('/api/tasks/meta'),
+      api(`/api/tasks?${params.toString()}`),
+      api('/api/tasks/admin-analytics'),
+      api('/api/projects'),
+      state.employees.length ? Promise.resolve({ employees: state.employees }) : api('/api/employees')
+    ]);
+
+    aiState.meta = metaRes;
+    aiState.tasks = tasksRes.tasks || [];
+    aiState.pagination = tasksRes.pagination || { page: 1, total_pages: 1, total: 0 };
+    aiState.analytics = analyticsRes;
+    aiState.projects = projectsRes.projects || [];
+    if (empRes?.employees) state.employees = empRes.employees;
+
+    fillDepartmentSelects(metaRes.departments || []);
+    fillProjectSelects(metaRes.projects || []);
+    fillEmployeePickers(state.employees || []);
+    const dl = document.getElementById('tskDeadline');
+    if (dl && !dl.value) dl.value = defaultTaskDeadlineValue();
+
+    renderAiAnalyticsKpis(analyticsRes);
+    renderAiTasksBoard();
+    renderProjectsList();
+    renderAnalyticsSubView(analyticsRes);
+  };
+
+  function renderAiAnalyticsKpis(a) {
+    const wrap = document.getElementById('aiAnalyticsKpis');
+    if (!wrap || !a) return;
+    const wf = a.workforce || {};
+    const tk = a.tasks || {};
+    const ai = a.ai_verification_stats || {};
+    wrap.innerHTML = `
+      <div class="stat-card blue"><div class="stat-icon"><i class="fa-solid fa-users"></i></div><div><span>Online / On-Site Staff</span><h3>${wf.remote_employees || 0} / ${wf.onsite_employees || 0}</h3></div></div>
+      <div class="stat-card purple"><div class="stat-icon"><i class="fa-solid fa-list-check"></i></div><div><span>Assigned / Completed</span><h3>${tk.total || 0} / ${tk.completed || 0}</h3></div></div>
+      <div class="stat-card amber"><div class="stat-icon"><i class="fa-solid fa-hourglass-half"></i></div><div><span>Review / Delayed</span><h3>${tk.awaiting_approval || 0} / ${tk.delayed || 0}</h3></div></div>
+      <div class="stat-card green"><div class="stat-icon"><i class="fa-solid fa-shield-check"></i></div><div><span>70/30 Policy Compliance</span><h3>${ai.policy_compliance_rate ?? 100}%</h3></div></div>
+    `;
+  }
+
+  function renderTaskCardHtml(t, { employeeMode = false } = {}) {
+    const scoreBadge = t.latest_score !== null && t.latest_score !== undefined
+      ? `<span class="badge ${t.latest_score >= 75 ? 'badge-green' : t.latest_score >= 55 ? 'badge-amber' : 'badge-red'}">AI Score: ${t.latest_score}/100</span>`
+      : '';
+    const delayedBadge = t.is_delayed && t.status !== 'approved'
+      ? `<span class="badge badge-red"><i class="fa-solid fa-clock"></i> Delayed</span>`
+      : '';
+    const remoteBadge = t.is_remote_task
+      ? `<span class="badge badge-purple"><i class="fa-solid fa-laptop-code"></i> Remote</span>`
+      : '';
+    const flagged = t.status === 'flagged' || t.latest_ai_status === 'flagged';
+
+    return `
+      <div class="ai-task-card ${flagged ? 'flagged' : ''}">
+        <div class="ai-task-top">
+          <div>
+            <div class="muted-sm">${esc(t.task_code)} &bull; ${esc(t.department)}${t.project_name ? ` &bull; ${esc(t.project_name)}` : ''}</div>
+            <h4 class="ai-task-title" onclick="openTaskDetailModal(${t.id})">${esc(t.title)}</h4>
+          </div>
+          ${formatTaskStatusBadge(t.status)}
+        </div>
+        <div class="ai-task-meta-row">
+          ${formatPriorityBadge(t.priority)}
+          ${remoteBadge}
+          ${delayedBadge}
+          ${scoreBadge}
+          <span class="skill-chip">${esc(t.required_skill || t.department)}</span>
+        </div>
+        <div class="muted-sm">
+          Assignee: ${empLinkHtml(t.assigned_to_code, t.assigned_to_name)} (#${esc(t.assigned_to_code)})
+          &bull; Deadline: <strong>${esc(String(t.deadline_at || '').slice(0, 16).replace('T', ' '))}</strong>
+        </div>
+        <div>
+          <div class="ai-task-meta-row" style="justify-content:space-between;margin-bottom:4px;">
+            <span class="muted-sm">Progress: <strong>${t.progress_pct || 0}%</strong> (${t.time_spent_minutes || 0}m spent)</span>
+            <span class="muted-sm">Est: ${t.expected_hours || 4}h</span>
+          </div>
+          <div class="ai-progress-track"><div class="ai-progress-fill" style="width:${Math.min(100, t.progress_pct || 0)}%"></div></div>
+        </div>
+        <div class="ai-task-actions">
+          <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${t.id})">
+            <i class="fa-solid fa-magnifying-glass-chart"></i> ${isManagerRole(state.user?.role) && !employeeMode ? 'Inspect & Review' : 'Details & AI'}
+          </button>
+          ${t.status !== 'approved' ? `
+            <button type="button" class="btn-outline-sm" onclick="openTaskProgressModal(${t.id})">
+              <i class="fa-solid fa-sliders"></i> Progress
+            </button>
+            <button type="button" class="btn-primary" style="padding:6px 10px;font-size:12px;" onclick="openSubmitWorkModal(${t.id})">
+              <i class="fa-solid fa-upload"></i> Submit Work
+            </button>` : ''}
+          ${isManagerRole(state.user?.role) && !employeeMode && t.status !== 'approved' ? `
+            <button type="button" class="btn-outline-sm" onclick="openReassignTaskModal(${t.id})">
+              <i class="fa-solid fa-right-left"></i> Reassign
+            </button>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAiTasksBoard() {
+    const grid = document.getElementById('aiTasksBoardList');
+    if (!grid) return;
+    grid.innerHTML = aiState.tasks.length
+      ? aiState.tasks.map((t) => renderTaskCardHtml(t)).join('')
+      : `<div class="card-box form-pad"><p class="muted-sm" style="margin:0;">No tasks found for current filters. Create one under <strong>AI Task Assign</strong>.</p></div>`;
+
+    const pag = document.getElementById('aiTasksPagination');
+    if (pag) {
+      const p = aiState.pagination;
+      pag.innerHTML = p.total_pages > 1 ? `
+        <button type="button" class="btn-outline-sm" ${p.page <= 1 ? 'disabled' : ''} onclick="aiChangePage(${p.page - 1})">Prev</button>
+        <span class="muted-sm">Page ${p.page} of ${p.total_pages} (${p.total} tasks)</span>
+        <button type="button" class="btn-outline-sm" ${p.page >= p.total_pages ? 'disabled' : ''} onclick="aiChangePage(${p.page + 1})">Next</button>
+      ` : `<span class="muted-sm">${p.total} task(s)</span>`;
+    }
+  }
+
+  window.aiChangePage = function (nextPage) {
+    aiState.page = Math.max(1, nextPage);
+    window.loadAiTasksTab();
+  };
+
+  ['aiTaskSearch', 'aiFilterDept', 'aiFilterProject', 'aiFilterStatus', 'aiFilterPriority'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener(id === 'aiTaskSearch' ? 'input' : 'change', () => {
+        aiState.page = 1;
+        window.loadAiTasksTab();
+      });
+    }
+  });
+  document.getElementById('aiRefreshBtn')?.addEventListener('click', () => window.loadAiTasksTab());
+
+  async function runAiRecommendationPreview() {
+    const department = document.getElementById('tskDept')?.value || '';
+    const skill = document.getElementById('tskSkill')?.value.trim() || department;
+    const res = await api(`/api/tasks/recommend?department=${encodeURIComponent(department)}&skill=${encodeURIComponent(skill)}`);
+    const box = document.getElementById('aiRecommendResults');
+    if (!box) return res;
+    if (!res.candidates?.length) {
+      box.innerHTML = `<p class="muted-sm">No active employees found to rank.</p>`;
+      return res;
+    }
+    box.innerHTML = res.candidates.slice(0, 8).map((c, idx) => `
+      <div class="ai-rec-card ${idx === 0 ? 'top' : ''}">
+        <div class="ai-task-top">
+          <div>
+            <strong>${idx === 0 ? '<i class="fa-solid fa-star"></i> Best Match: ' : `#${idx + 1} `}${esc(c.name)} (#${esc(c.emp_code)})</strong>
+            <div class="muted-sm">${esc(c.department)} &bull; Exp: ${c.experience_years}y &bull; Perf: ${c.performance_score}/100</div>
+          </div>
+          <span class="badge ${c.overloaded ? 'badge-red' : idx === 0 ? 'badge-green' : 'badge-blue'}">${c.match_score}% Match</span>
+        </div>
+        <div class="muted-sm" style="margin:6px 0;">${esc(c.reason)}</div>
+        <button type="button" class="btn-outline-sm" onclick="selectRecommendedEmployee('${esc(c.emp_code)}')">
+          <i class="fa-solid fa-check"></i> Select ${esc(c.name)}
+        </button>
+      </div>
+    `).join('');
+    return res;
+  }
+
+  window.selectRecommendedEmployee = function (empCode) {
+    const sel = document.getElementById('tskAssignees');
+    if (!sel) return;
+    Array.from(sel.options).forEach((o) => {
+      if (o.value === empCode) o.selected = true;
+    });
+    showToast(`Selected #${empCode} for assignment!`);
+  };
+
+  document.getElementById('aiRecommendBtn')?.addEventListener('click', () => {
+    runAiRecommendationPreview().catch((err) => showToast(err.message));
+  });
+
+  async function submitCreateTask(autoAssign = false) {
+    const title = document.getElementById('tskTitle').value.trim();
+    if (!title) return showToast('Enter a task title first.');
+    const department = document.getElementById('tskDept').value;
+    const requiredSkill = document.getElementById('tskSkill').value.trim() || department;
+    const selectedCodes = Array.from(document.getElementById('tskAssignees').selectedOptions).map((o) => o.value);
+    if (!autoAssign && !selectedCodes.length) {
+      return showToast('Select at least one employee or click AI Auto-Assign.');
+    }
+
+    const fileInput = document.getElementById('tskRefFile');
+    const fileObj = fileInput?.files?.[0] ? await readFileAsBase64(fileInput.files[0]) : null;
+    const deadlineRaw = document.getElementById('tskDeadline').value;
+
+    const res = await api('/api/tasks', {
+      method: 'POST',
+      body: {
+        title,
+        department,
+        required_skill: requiredSkill,
+        project_id: document.getElementById('tskProject').value || null,
+        milestone_name: document.getElementById('tskMilestone').value.trim(),
+        description: document.getElementById('tskDesc').value.trim(),
+        expected_output: document.getElementById('tskExpectedOutput').value.trim(),
+        evaluation_criteria: document.getElementById('tskCriteria').value.trim(),
+        priority: document.getElementById('tskPriority').value,
+        expected_hours: Number(document.getElementById('tskExpectedHours').value || 4),
+        deadline_at: deadlineRaw ? new Date(deadlineRaw).toISOString() : undefined,
+        github_repo_url: document.getElementById('tskGithubUrl').value.trim(),
+        is_remote_task: document.getElementById('tskRemoteFlag').checked,
+        reference_file_name: fileObj ? fileObj.name : '',
+        reference_file_data: fileObj ? fileObj.data : null,
+        assigned_to_codes: autoAssign ? [] : selectedCodes,
+        auto_assign: autoAssign
+      }
+    });
+
+    document.getElementById('aiCreateTaskForm').reset();
+    document.getElementById('tskDeadline').value = defaultTaskDeadlineValue();
+    showToast(`${res.count} AI task(s) assigned and notifications sent!`, 3500);
+    document.querySelector('#aiSubTabBar .mode-tab[data-aisub="board"]')?.click();
+    await window.loadAiTasksTab();
+    await refreshNotifications();
+  }
+
+  document.getElementById('aiCreateTaskForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitCreateTask(false).catch((err) => showToast(err.message));
+  });
+  document.getElementById('aiAutoAssignBtn')?.addEventListener('click', () => {
+    submitCreateTask(true).catch((err) => showToast(err.message));
+  });
+
+  /* ==================== PROJECTS & MILESTONES ==================== */
+  function renderProjectsList() {
+    const box = document.getElementById('aiProjectsList');
+    if (!box) return;
+    box.innerHTML = aiState.projects.length
+      ? aiState.projects.map((p) => `
+        <div class="ai-project-card">
+          <div class="ai-task-top">
+            <div>
+              <strong>${esc(p.name)}</strong> <span class="badge badge-blue">${esc(p.code)}</span>
+              <div class="muted-sm">${esc(p.department)} &bull; Members: ${(p.member_codes || []).length} &bull; Progress: ${p.task_stats?.progress_pct || 0}%</div>
+            </div>
+            <span class="badge ${p.status === 'completed' ? 'badge-green' : 'badge-purple'}">${esc((p.status || 'active').toUpperCase())}</span>
+          </div>
+          ${p.description ? `<p class="muted-sm" style="margin:6px 0;">${esc(p.description)}</p>` : ''}
+          <div class="ai-progress-track" style="margin:6px 0;"><div class="ai-progress-fill" style="width:${p.task_stats?.progress_pct || 0}%"></div></div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+            ${(p.milestones || []).map((m) => `
+              <button type="button" class="milestone-pill ${m.completed ? 'done' : ''}" onclick="toggleProjectMilestone(${p.id}, ${m.id})">
+                <i class="fa-solid ${m.completed ? 'fa-circle-check' : 'fa-regular fa-circle'}"></i> ${esc(m.title)}
+              </button>
+            `).join('') || '<span class="muted-sm">No milestones defined</span>'}
+          </div>
+        </div>
+      `).join('')
+      : `<p class="muted-sm">No active projects yet. Create one using the form.</p>`;
+  }
+
+  window.toggleProjectMilestone = async function (projectId, milestoneId) {
+    try {
+      const prj = aiState.projects.find((p) => p.id === projectId);
+      if (!prj) return;
+      const updated = (prj.milestones || []).map((m) => (m.id === milestoneId ? { ...m, completed: !m.completed } : m));
+      await api(`/api/projects/${projectId}`, { method: 'PATCH', body: { milestones: updated } });
+      showToast('Milestone updated!');
+      await window.loadAiTasksTab();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  document.getElementById('aiCreateProjectForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const members = Array.from(document.getElementById('prjMembers').selectedOptions).map((o) => o.value);
+      await api('/api/projects', {
+        method: 'POST',
+        body: {
+          name: document.getElementById('prjName').value.trim(),
+          department: document.getElementById('prjDept').value,
+          description: document.getElementById('prjDesc').value.trim(),
+          start_date: document.getElementById('prjStartDate').value,
+          target_date: document.getElementById('prjTargetDate').value,
+          milestones: document.getElementById('prjMilestones').value.trim(),
+          member_codes: members
+        }
+      });
+      e.target.reset();
+      showToast('Project created!');
+      await window.loadAiTasksTab();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  /* ==================== ANALYTICS, LEADERBOARD & EXPORTS ==================== */
+  function renderAnalyticsSubView(a) {
+    if (!a) return;
+    const ai = a.ai_verification_stats || {};
+    const statsBox = document.getElementById('aiPolicyStatsBox');
+    if (statsBox) {
+      statsBox.innerHTML = `
+        <div class="ai-mini-stat"><span>Verified Submissions</span><strong>${ai.verified_count || 0}</strong></div>
+        <div class="ai-mini-stat"><span>AI Flagged (&gt;30%)</span><strong style="color:#f87171;">${ai.flagged_count || 0}</strong></div>
+        <div class="ai-mini-stat"><span>Avg Quality Score</span><strong>${ai.avg_score || 0}/100</strong></div>
+        <div class="ai-mini-stat"><span>Avg Declared AI %</span><strong>${ai.avg_declared_ai_pct || 0}%</strong></div>
+      `;
+    }
+
+    const monthlyBox = document.getElementById('aiMonthlyReportsBox');
+    if (monthlyBox) {
+      monthlyBox.innerHTML = (a.monthly_reports || []).length
+        ? a.monthly_reports.map((m) => `
+          <div class="ai-hist-item" style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>${esc(m.month)}</strong>
+            <span class="muted-sm">Assigned: ${m.assigned} &bull; Done: ${m.completed} &bull; Delayed: ${m.delayed}</span>
+            <span class="badge badge-blue">${m.avg_score !== null ? `${m.avg_score}/100` : '-'}</span>
+          </div>
+        `).join('')
+        : `<p class="muted-sm">Monthly metrics will appear as tasks progress.</p>`;
+    }
+
+    const lbBody = document.getElementById('aiLeaderboardBody');
+    if (lbBody) {
+      lbBody.innerHTML = (a.leaderboard || []).map((r, idx) => `
+        <tr>
+          <td data-label="Rank"><strong>#${idx + 1}</strong></td>
+          <td data-label="Employee">${empLinkHtml(r.emp_code, r.name)} <span class="muted-sm">#${esc(r.emp_code)}</span></td>
+          <td data-label="Department">${esc(r.department)}</td>
+          <td data-label="Tasks">${r.total_tasks}</td>
+          <td data-label="Completed">${r.completed_tasks} (${r.completion_rate}%)</td>
+          <td data-label="Quality Avg"><strong>${r.avg_quality_score}/100</strong></td>
+          <td data-label="Reliability">${r.reliability_rate}%</td>
+          <td data-label="AI Trust">${r.ai_trust_score}%</td>
+          <td data-label="Index"><span class="badge ${r.leaderboard_score >= 80 ? 'badge-green' : 'badge-amber'}">${r.leaderboard_score}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    const canvas = document.getElementById('aiDeptChart');
+    if (canvas && typeof Chart !== 'undefined') {
+      if (aiState.deptChart) aiState.deptChart.destroy();
+      const depts = (a.department_performance || []).filter((d) => d.tasks > 0 || d.employees > 0).slice(0, 8);
+      aiState.deptChart = new Chart(canvas, {
+        type: 'bar',
+        data: {
+          labels: depts.map((d) => d.department),
+          datasets: [
+            { label: 'Total Tasks', data: depts.map((d) => d.tasks), backgroundColor: 'rgba(59,130,246,0.75)' },
+            { label: 'Completed', data: depts.map((d) => d.completed), backgroundColor: 'rgba(16,185,129,0.85)' }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: '#94a3b8' } } },
+          scales: {
+            x: { ticks: { color: '#94a3b8' }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: '#94a3b8', precision: 0 } }
+          }
+        }
+      });
+    }
+  }
+
+  document.getElementById('aiExportExcelBtn')?.addEventListener('click', () => {
+    if (typeof XLSX === 'undefined') return showToast('Excel library not loaded yet.');
+    const lb = aiState.analytics?.leaderboard || [];
+    const ws = XLSX.utils.json_to_sheet(lb.map((r, i) => ({
+      Rank: i + 1,
+      'Emp ID': r.emp_code,
+      Name: r.name,
+      Department: r.department,
+      'Total Tasks': r.total_tasks,
+      Completed: r.completed_tasks,
+      'Avg Quality Score': r.avg_quality_score,
+      'Reliability %': r.reliability_rate,
+      'AI Trust %': r.ai_trust_score,
+      'Leaderboard Index': r.leaderboard_score
+    })));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'AI_Performance');
+    XLSX.writeFile(wb, `TEJASKP_AI_Performance_${state.selectedDate}.xlsx`);
+    showToast('AI Performance Excel exported!');
+  });
+
+  document.getElementById('aiExportPdfBtn')?.addEventListener('click', () => {
+    if (!window.jspdf?.jsPDF) return showToast('PDF library not loaded yet.');
+    const doc = new window.jspdf.jsPDF();
+    doc.setFontSize(14);
+    doc.text('TEJASKP AI - Workforce Quality & Task Analytics Report', 14, 16);
+    const lb = aiState.analytics?.leaderboard || [];
+    doc.autoTable({
+      startY: 22,
+      head: [['#', 'ID', 'Name', 'Dept', 'Tasks', 'Done', 'Quality', 'AI Trust', 'Index']],
+      body: lb.map((r, i) => [i + 1, r.emp_code, r.name, r.department, r.total_tasks, r.completed_tasks, `${r.avg_quality_score}/100`, `${r.ai_trust_score}%`, r.leaderboard_score])
+    });
+    doc.save(`TEJASKP_AI_Analytics_${state.selectedDate}.pdf`);
+    showToast('AI Analytics PDF downloaded!');
+  });
+
+  /* ==================== MY WORK & EMPLOYEE AI DASHBOARD ==================== */
+  window.loadMyWorkTab = async function () {
+    const res = await api('/api/tasks/my-dashboard');
+    aiState.myDashboard = res;
+    const s = res.stats || {};
+    const kpiBox = document.getElementById('myWorkKpis');
+    if (kpiBox) {
+      kpiBox.innerHTML = `
+        <div class="stat-card blue"><div class="stat-icon"><i class="fa-solid fa-list-check"></i></div><div><span>Assigned / Pending</span><h3>${s.total || 0} / ${(s.pending || 0) + (s.in_progress || 0)}</h3></div></div>
+        <div class="stat-card green"><div class="stat-icon"><i class="fa-solid fa-circle-check"></i></div><div><span>Completed / Review</span><h3>${s.approved || 0} / ${s.under_review || 0}</h3></div></div>
+        <div class="stat-card red"><div class="stat-icon"><i class="fa-solid fa-triangle-exclamation"></i></div><div><span>Overdue / Rejected</span><h3>${s.overdue || 0} / ${s.rejected || 0}</h3></div></div>
+        <div class="stat-card purple"><div class="stat-icon"><i class="fa-solid fa-star"></i></div><div><span>Perf / AI Trust</span><h3>${s.performance_score ?? 100} / ${s.ai_trust_score ?? 100}%</h3></div></div>
+      `;
+    }
+
+    const filter = document.getElementById('myWorkStatusFilter')?.value || '';
+    const filteredTasks = (res.tasks || []).filter((t) => !filter || t.status === filter);
+    const taskBox = document.getElementById('myAssignedTasksList');
+    if (taskBox) {
+      taskBox.innerHTML = filteredTasks.length
+        ? filteredTasks.map((t) => renderTaskCardHtml(t, { employeeMode: true })).join('')
+        : `<p class="muted-sm">No tasks match this status filter yet.</p>`;
+    }
+
+    const histBox = document.getElementById('myWorkHistoryList');
+    if (histBox) {
+      histBox.innerHTML = (res.submissions || []).length
+        ? res.submissions.map((sub) => {
+          const v = sub.verification;
+          return `
+            <div class="ai-hist-item">
+              <div class="ai-task-top">
+                <div>
+                  <strong>${esc(sub.task_title || sub.task_code)}</strong> <span class="badge badge-blue">v${sub.version_number}</span>
+                  <div class="muted-sm">${esc(String(sub.submitted_at || '').slice(0, 16).replace('T', ' '))} &bull; Declared AI: ${sub.declared_ai_pct}%</div>
+                </div>
+                ${v ? `<span class="badge ${v.ai_flag_triggered ? 'badge-red' : 'badge-green'}">${v.total_score}/100</span>` : ''}
+              </div>
+              <p class="muted-sm" style="margin:6px 0;">${esc(sub.deliverable_summary || sub.submission_notes || '')}</p>
+              ${v?.manager_feedback ? `<div class="muted-sm"><strong>Manager Feedback:</strong> ${esc(v.manager_feedback)}</div>` : ''}
+              <div class="toolbar-actions" style="margin-top:8px;">
+                <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${sub.task_id})">View AI Report</button>
+                ${sub.file_name ? `<button type="button" class="btn-outline-sm" onclick="downloadSubmissionFile(${sub.id})"><i class="fa-solid fa-download"></i> ${esc(sub.file_name)}</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')
+        : `<p class="muted-sm">You have not submitted any deliverables yet. Click <strong>Submit Work</strong> on an assigned task.</p>`;
+    }
+
+    const skillBox = document.getElementById('mySkillAnalysisBox');
+    const sa = res.skill_analysis;
+    if (skillBox && sa) {
+      skillBox.innerHTML = `
+        <div class="ai-mini-stat" style="margin-bottom:10px;">
+          <span>Overall Verified Score</span>
+          <strong>${sa.overall_score}/100</strong>
+          <div class="muted-sm" style="margin-top:4px;">Strengths: ${sa.strengths?.length ? sa.strengths.map(esc).join(', ') : 'Building verified history'}</div>
+          ${sa.improvement_areas?.length ? `<div class="muted-sm" style="color:#fbbf24;margin-top:4px;">Focus Areas: ${sa.improvement_areas.map(esc).join(', ')}</div>` : ''}
+        </div>
+        ${(sa.learning_recommendations || []).map((lr) => `
+          <div class="ai-hist-item" style="margin-bottom:8px;">
+            <strong><i class="fa-solid fa-lightbulb"></i> ${esc(lr.area)}</strong>
+            <ul style="margin:6px 0 0 18px;padding:0;font-size:12.5px;">
+              ${(lr.resources || []).map((r) => `<li>${esc(r)}</li>`).join('')}
+            </ul>
+          </div>
+        `).join('')}
+      `;
+    }
+  };
+
+  document.getElementById('myWorkStatusFilter')?.addEventListener('change', () => window.loadMyWorkTab());
+  document.getElementById('myWorkRefreshBtn')?.addEventListener('click', () => window.loadMyWorkTab());
+
+  /* ==================== REMOTE DIGITAL WORK HUB ==================== */
+  window.loadRemoteHubTab = async function () {
+    const res = await api('/api/tasks?is_remote_task=true&limit=50');
+    const tasks = res.tasks || [];
+    const kpiBox = document.getElementById('remoteHubKpis');
+    if (kpiBox) {
+      kpiBox.innerHTML = `
+        <div class="stat-card purple"><div class="stat-icon"><i class="fa-solid fa-laptop-code"></i></div><div><span>Remote Digital Tasks</span><h3>${tasks.length}</h3></div></div>
+        <div class="stat-card green"><div class="stat-icon"><i class="fa-solid fa-circle-check"></i></div><div><span>Approved Digitally</span><h3>${tasks.filter((t) => t.status === 'approved').length}</h3></div></div>
+        <div class="stat-card amber"><div class="stat-icon"><i class="fa-solid fa-magnifying-glass"></i></div><div><span>Awaiting Verification</span><h3>${tasks.filter((t) => ['under_review', 'flagged'].includes(t.status)).length}</h3></div></div>
+        <div class="stat-card blue"><div class="stat-icon"><i class="fa-brands fa-github"></i></div><div><span>With Repo / Milestones</span><h3>${tasks.filter((t) => t.github_repo_url || t.milestone_name).length}</h3></div></div>
+      `;
+    }
+    const list = document.getElementById('remoteTasksList');
+    if (list) {
+      list.innerHTML = tasks.length
+        ? tasks.map((t) => renderTaskCardHtml(t)).join('')
+        : `<p class="muted-sm">No active Remote Digital tasks yet.</p>`;
+    }
+  };
+  document.getElementById('remoteHubRefreshBtn')?.addEventListener('click', () => window.loadRemoteHubTab());
+
+  /* ==================== PROGRESS UPDATE & WORK SUBMISSION MODALS ==================== */
+  window.openTaskProgressModal = async function (taskId) {
+    try {
+      const { task } = await api(`/api/tasks/${taskId}`);
+      openModal(`Update Progress — ${task.task_code}`, `
+        <p class="muted-sm"><strong>${esc(task.title)}</strong></p>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>Progress % (0 - 100)</label>
+            <input type="number" id="updProgPct" min="0" max="100" value="${task.progress_pct || 0}" />
+          </div>
+          <div class="form-group">
+            <label>Total Time Spent (Minutes)</label>
+            <input type="number" id="updTimeMin" min="0" value="${task.time_spent_minutes || 0}" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Delay Reason (Required if past deadline)</label>
+          <input type="text" id="updDelayReason" value="${esc(task.delay_reason || '')}" placeholder="e.g. Waiting on external dataset or integration testing" />
+        </div>
+        <button type="button" class="btn-primary btn-full" onclick="submitTaskProgress(${task.id})">Save Progress</button>
+      `);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.submitTaskProgress = async function (taskId) {
+    try {
+      await api(`/api/tasks/${taskId}/progress`, {
+        method: 'PATCH',
+        body: {
+          progress_pct: Number(document.getElementById('updProgPct').value || 0),
+          time_spent_minutes: Number(document.getElementById('updTimeMin').value || 0),
+          delay_reason: document.getElementById('updDelayReason').value.trim()
+        }
+      });
+      closeModal();
+      showToast('Task progress saved!');
+      loadActiveTabData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.openSubmitWorkModal = async function (taskId) {
+    try {
+      const { task } = await api(`/api/tasks/${taskId}`);
+      openModal(`Submit Work for AI Verification — ${task.task_code}`, `
+        <p class="muted-sm"><strong>${esc(task.title)}</strong> &bull; Policy: Min 70% Human Contribution, Max 30% Declared AI Assistance</p>
+        <div class="form-group">
+          <label>Deliverable Summary (What you built / solved)</label>
+          <textarea id="subSummary" rows="3" placeholder="Summarize implemented requirements and deliverables..." required></textarea>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>Upload Completed File (max 2.5 MB)</label>
+            <input type="file" id="subFileInput" />
+          </div>
+          <div class="form-group">
+            <label>Time Spent (Minutes)</label>
+            <input type="number" id="subTimeMin" min="1" value="${Math.max(15, task.time_spent_minutes || 45)}" />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>Declared AI Assistance % (0 - 100)</label>
+            <input type="number" id="subAiPct" min="0" max="100" value="15" oninput="document.getElementById('subAiWarn').classList.toggle('hidden', Number(this.value) <= 30)" />
+            <small id="subAiWarn" class="hidden" style="color:#f87171;">Exceeds 30% policy limit — submission will be flagged for Manager review.</small>
+          </div>
+          <div class="form-group">
+            <label>AI Tools Used (if any)</label>
+            <input type="text" id="subAiTools" placeholder="e.g. None, or Copilot for boilerplate" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Work Process History / Version Steps</label>
+          <textarea id="subProcessLog" rows="2" placeholder="Step 1: Analyzed schema... Step 2: Wrote logic & ran tests..."></textarea>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>Git Commit IDs / Edit History</label>
+            <input type="text" id="subGitCommits" placeholder="e.g. a1b2c3d, v2 draft review" />
+          </div>
+          <div class="form-group">
+            <label>GitHub PR / Live Link (Optional)</label>
+            <input type="url" id="subPrUrl" placeholder="https://github.com/..." />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Submission Notes / Context</label>
+          <input type="text" id="subNotes" placeholder="Testing results or notes for Manager..." />
+        </div>
+        <button type="button" class="btn-primary btn-full" onclick="submitWorkDeliverable(${task.id})">
+          <i class="fa-solid fa-robot"></i> Upload &amp; Run AI Verification
+        </button>
+      `);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.submitWorkDeliverable = async function (taskId) {
+    try {
+      const fileInp = document.getElementById('subFileInput');
+      const fileObj = fileInp?.files?.[0] ? await readFileAsBase64(fileInp.files[0]) : null;
+      const res = await api(`/api/tasks/${taskId}/submit`, {
+        method: 'POST',
+        body: {
+          deliverable_summary: document.getElementById('subSummary').value.trim(),
+          submission_notes: document.getElementById('subNotes').value.trim(),
+          file_name: fileObj ? fileObj.name : '',
+          file_mime: fileObj ? fileObj.type : 'application/octet-stream',
+          file_content_base64: fileObj ? fileObj.data : '',
+          declared_ai_pct: Number(document.getElementById('subAiPct').value || 0),
+          ai_tools_used: document.getElementById('subAiTools').value.trim(),
+          work_process_log: document.getElementById('subProcessLog').value.trim(),
+          git_commit_refs: document.getElementById('subGitCommits').value.trim(),
+          edit_history_summary: document.getElementById('subProcessLog').value.trim(),
+          github_pr_url: document.getElementById('subPrUrl').value.trim(),
+          time_spent_minutes: Number(document.getElementById('subTimeMin').value || 30)
+        }
+      });
+      showToast(
+        res.verification?.ai_flag_triggered
+          ? `Submitted! AI Flagged (>30% AI signal) — Score ${res.verification.total_score}/100.`
+          : `Submitted & AI Verified cleanly (${res.verification?.total_score || 0}/100)!`,
+        4500
+      );
+      await loadActiveTabData();
+      await refreshNotifications();
+      await window.openTaskDetailModal(taskId);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.downloadSubmissionFile = async function (subId) {
+    try {
+      const res = await api(`/api/tasks/submissions/${subId}/download`);
+      triggerBase64Download(res.file_name, res.file_content_base64, res.file_mime);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.downloadTaskReferenceFile = async function (taskId) {
+    try {
+      const res = await api(`/api/tasks/${taskId}/reference-download`);
+      triggerBase64Download(res.file_name, res.file_content_base64);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  /* ==================== TASK DETAIL, AI EVALUATION & MANAGER REVIEW ==================== */
+  window.openTaskDetailModal = async function (taskId) {
+    try {
+      const res = await api(`/api/tasks/${taskId}`);
+      const t = res.task;
+      const subs = res.submissions || [];
+      const verifs = res.verifications || [];
+      const latestV = verifs[0] || null;
+      const isMgr = isManagerRole(state.user?.role);
+
+      const verifHtml = latestV ? `
+        <div class="ai-project-card" style="border-color:${latestV.ai_flag_triggered ? 'rgba(239,68,68,0.55)' : 'rgba(16,185,129,0.45)'};">
+          <div class="ai-task-top">
+            <div>
+              <strong><i class="fa-solid fa-robot"></i> AI Evaluation &amp; 70/30 Usage Report</strong>
+              <div class="muted-sm">${esc(latestV.confidence_note)}</div>
+            </div>
+            <span class="badge ${latestV.ai_flag_triggered ? 'badge-red' : 'badge-green'}" style="font-size:13px;">
+              Score ${latestV.total_score}/100 &bull; Human ${latestV.human_contribution_pct}%
+            </span>
+          </div>
+          <div class="ai-score-breakdown" style="margin:10px 0;">
+            <div class="ai-dim-box"><span>Completion</span><strong>${latestV.completion_score}/25</strong></div>
+            <div class="ai-dim-box"><span>Accuracy</span><strong>${latestV.accuracy_score}/20</strong></div>
+            <div class="ai-dim-box"><span>Quality</span><strong>${latestV.quality_score}/20</strong></div>
+            <div class="ai-dim-box"><span>Originality</span><strong>${latestV.originality_score}/15</strong></div>
+            <div class="ai-dim-box"><span>Instructions</span><strong>${latestV.instruction_score}/10</strong></div>
+            <div class="ai-dim-box"><span>Timeliness</span><strong>${latestV.timeliness_score}/10</strong></div>
+          </div>
+          <div class="muted-sm">
+            <strong>Evidence Inspected:</strong>
+            ${(latestV.evidence_checked || []).map((ev) => `${esc(ev.source)}: ${esc(ev.detail)}`).join(' | ')}
+          </div>
+          ${(latestV.completed_requirements || []).length ? `<div class="muted-sm" style="margin-top:6px;"><strong>Completed:</strong> ${latestV.completed_requirements.map(esc).join(' • ')}</div>` : ''}
+          ${(latestV.missing_requirements || []).length ? `<div class="muted-sm" style="color:#fbbf24;margin-top:4px;"><strong>Missing / Review:</strong> ${latestV.missing_requirements.map(esc).join(' • ')}</div>` : ''}
+          ${(latestV.mistakes_found || []).length ? `<div class="muted-sm" style="color:#f87171;margin-top:4px;"><strong>Flags / Issues:</strong> ${latestV.mistakes_found.map(esc).join(' • ')}</div>` : ''}
+          ${(latestV.suggestions || []).length ? `<div class="muted-sm" style="margin-top:4px;"><strong>Suggestions:</strong> ${latestV.suggestions.map(esc).join(' • ')}</div>` : ''}
+          ${latestV.manager_feedback || latestV.override_reason ? `<div class="muted-sm" style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.2);"><strong>Manager Decision (${esc(latestV.manager_decision)}):</strong> ${esc(latestV.manager_feedback)} ${latestV.override_reason ? `<em>(Override: ${esc(latestV.override_reason)})</em>` : ''}</div>` : ''}
+        </div>
+      ` : `<p class="muted-sm">No deliverable submitted yet for AI verification.</p>`;
+
+      const reviewHtml = isMgr ? `
+        <div class="ai-project-card" style="margin-top:10px;">
+          <strong><i class="fa-solid fa-gavel"></i> Manager / Admin Review &amp; AI Override</strong>
+          <div class="form-row-2" style="margin-top:8px;">
+            <div class="form-group">
+              <label>Decision</label>
+              <select id="revTaskDecision">
+                <option value="approved">Approve Task</option>
+                <option value="needs_revision">Needs Revision</option>
+                <option value="rejected">Reject Submission</option>
+                <option value="override_approved">Override AI Flag &amp; Approve</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Override Score (Optional 0-100)</label>
+              <input type="number" id="revTaskScore" min="0" max="100" value="${latestV ? latestV.total_score : ''}" placeholder="Leave blank to keep AI score" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Manager Feedback to Employee</label>
+            <input type="text" id="revTaskFeedback" placeholder="Constructive review notes..." />
+          </div>
+          <div class="form-group">
+            <label>Audit Reason (Required if overriding AI flag)</label>
+            <input type="text" id="revTaskOverrideReason" placeholder="Explain manual verification reason..." />
+          </div>
+          <button type="button" class="btn-primary btn-full" onclick="submitTaskReview(${t.id})">Save Review Decision</button>
+        </div>
+      ` : '';
+
+      openModal(`Task ${t.task_code} — ${t.title}`, `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="ai-task-meta-row">
+            ${formatTaskStatusBadge(t.status)}
+            ${formatPriorityBadge(t.priority)}
+            <span class="skill-chip">${esc(t.department)}</span>
+            ${t.required_skill ? `<span class="skill-chip">${esc(t.required_skill)}</span>` : ''}
+            ${t.is_remote_task ? '<span class="badge badge-purple">Remote Digital</span>' : ''}
+            ${t.is_delayed ? '<span class="badge badge-red">Delayed</span>' : ''}
+          </div>
+          <div class="muted-sm">
+            Assignee: <strong>${esc(t.assigned_to_name)} (#${esc(t.assigned_to_code)})</strong> &bull;
+            Assigned: ${esc(String(t.assigned_at || '').slice(0, 16).replace('T', ' '))} &bull;
+            Deadline: ${esc(String(t.deadline_at || '').slice(0, 16).replace('T', ' '))}
+          </div>
+          ${t.description ? `<div><strong>Description:</strong><p class="muted-sm" style="margin:4px 0 0;">${esc(t.description)}</p></div>` : ''}
+          ${t.expected_output ? `<div class="muted-sm"><strong>Expected Output:</strong> ${esc(t.expected_output)}</div>` : ''}
+          ${t.has_reference_file ? `<div><button type="button" class="btn-outline-sm" onclick="downloadTaskReferenceFile(${t.id})"><i class="fa-solid fa-paperclip"></i> Download Reference: ${esc(t.reference_file_name)}</button></div>` : ''}
+          ${verifHtml}
+          <div>
+            <strong>Submission History (${subs.length})</strong>
+            <div class="ai-history-list" style="margin-top:6px;">
+              ${subs.length ? subs.map((s) => `
+                <div class="ai-hist-item">
+                  <div class="ai-task-top">
+                    <strong>Version v${s.version_number}</strong>
+                    <span class="muted-sm">${esc(String(s.submitted_at || '').slice(0, 16).replace('T', ' '))} &bull; AI Declared: ${s.declared_ai_pct}%</span>
+                  </div>
+                  <p class="muted-sm" style="margin:4px 0;">${esc(s.deliverable_summary)}</p>
+                  ${s.git_commit_refs ? `<div class="muted-sm">Commits/History: ${esc(s.git_commit_refs)}</div>` : ''}
+                  ${s.github_pr_url ? `<div class="muted-sm">PR/URL: <a href="${esc(s.github_pr_url)}" target="_blank" rel="noopener">${esc(s.github_pr_url)}</a></div>` : ''}
+                  ${s.file_name ? `<button type="button" class="btn-outline-sm" style="margin-top:6px;" onclick="downloadSubmissionFile(${s.id})"><i class="fa-solid fa-download"></i> ${esc(s.file_name)}</button>` : ''}
+                </div>
+              `).join('') : '<p class="muted-sm">No deliverables submitted yet.</p>'}
+            </div>
+          </div>
+          ${reviewHtml}
+        </div>
+      `, { wide: true });
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.submitTaskReview = async function (taskId) {
+    try {
+      await api(`/api/tasks/${taskId}/review`, {
+        method: 'PATCH',
+        body: {
+          decision: document.getElementById('revTaskDecision').value,
+          override_score: document.getElementById('revTaskScore').value,
+          feedback: document.getElementById('revTaskFeedback').value.trim(),
+          override_reason: document.getElementById('revTaskOverrideReason').value.trim()
+        }
+      });
+      closeModal();
+      showToast('Review decision saved & employee notified!');
+      await loadActiveTabData();
+      await refreshNotifications();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.openReassignTaskModal = async function (taskId) {
+    try {
+      const [{ task }, empsRes] = await Promise.all([
+        api(`/api/tasks/${taskId}`),
+        state.employees.length ? Promise.resolve({ employees: state.employees }) : api('/api/employees')
+      ]);
+      const emps = empsRes.employees || [];
+      openModal(`Reassign Task ${task.task_code}`, `
+        <p class="muted-sm">Currently assigned to <strong>${esc(task.assigned_to_name)} (#${esc(task.assigned_to_code)})</strong></p>
+        <div class="form-group">
+          <label>New Assignee</label>
+          <select id="reassNewEmp">
+            ${emps.map((e) => `<option value="${esc(e.emp_code)}" ${e.emp_code === task.assigned_to_code ? 'selected' : ''}>${esc(e.name)} (#${esc(e.emp_code)} • ${esc(e.department)})</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Reassignment Reason</label>
+          <input type="text" id="reassReason" value="Workload balancing / employee availability" />
+        </div>
+        <button type="button" class="btn-primary btn-full" onclick="submitTaskReassign(${task.id})">Confirm Reassignment</button>
+      `);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.submitTaskReassign = async function (taskId) {
+    try {
+      await api(`/api/tasks/${taskId}/reassign`, {
+        method: 'PATCH',
+        body: {
+          assigned_to_code: document.getElementById('reassNewEmp').value,
+          reason: document.getElementById('reassReason').value.trim()
+        }
+      });
+      closeModal();
+      showToast('Task reassigned & notifications sent!');
+      await loadActiveTabData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  /* ==================== ADMIN EMPLOYEE PROFILE & WORK HISTORY ==================== */
+  window.openEmployeeProfileModal = async function (empCode, filters = {}) {
+    try {
+      const params = new URLSearchParams();
+      if (filters.status) params.set('status', filters.status);
+      if (filters.department) params.set('department', filters.department);
+      if (filters.project_id) params.set('project_id', filters.project_id);
+      if (filters.date_from) params.set('date_from', filters.date_from);
+      if (filters.date_to) params.set('date_to', filters.date_to);
+
+      const qs = params.toString();
+      const [data, projectsRes] = await Promise.all([
+        api(`/api/tasks/employee-profile/${encodeURIComponent(empCode)}${qs ? `?${qs}` : ''}`),
+        aiState.projects.length ? Promise.resolve({ projects: aiState.projects }) : api('/api/projects').catch(() => ({ projects: [] }))
+      ]);
+
+      const e = data.employee;
+      const sum = data.summary || {};
+      const sa = data.skill_analysis || {};
+      const projects = projectsRes.projects || [];
+      const depts = Array.from(new Set([e.department, ...(data.tasks || []).map((t) => t.department).filter(Boolean)]));
+
+      openModal(`Employee Profile & Work History — ${e.name}`, `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="ai-profile-hero">
+            <div>
+              <h3 style="margin:0;">${esc(e.name)} <span class="badge badge-blue">#${esc(e.emp_code)}</span></h3>
+              <div class="muted-sm" style="margin-top:3px;">
+                ${esc(e.department)} &bull; ${esc(e.designation || 'Staff')} &bull; Exp: ${e.experience_years ?? 1}y
+                ${e.is_remote ? ' &bull; <span class="badge badge-purple">Remote Employee</span>' : ''}
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">
+                ${(e.skills || [e.primary_skill || e.department]).filter(Boolean).map((sk) => `<span class="skill-chip">${esc(sk)}</span>`).join('')}
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div class="badge badge-green" style="font-size:13px;">Perf Score: ${e.performance_score ?? 100}/100</div>
+              <div class="badge badge-blue" style="font-size:13px;margin-top:5px;display:block;">AI Trust: ${e.ai_trust_score ?? 100}%</div>
+            </div>
+          </div>
+
+          <div class="ai-score-breakdown">
+            <div class="ai-dim-box"><span>Assigned Tasks</span><strong>${sum.assigned || 0}</strong></div>
+            <div class="ai-dim-box"><span>Completed</span><strong style="color:#34d399;">${sum.completed || 0}</strong></div>
+            <div class="ai-dim-box"><span>Pending / Active</span><strong>${sum.pending || 0}</strong></div>
+            <div class="ai-dim-box"><span>Rejected / Revision</span><strong style="color:#f87171;">${sum.rejected || 0}</strong></div>
+            <div class="ai-dim-box"><span>Delayed Tasks</span><strong style="color:#fbbf24;">${sum.delayed || 0}</strong></div>
+            <div class="ai-dim-box"><span>Attendance (P / A)</span><strong>${sum.attendance_present || 0} / ${sum.attendance_absent || 0}</strong></div>
+          </div>
+
+          <div class="ai-filter-bar" style="grid-template-columns:repeat(4, minmax(0, 1fr));">
+            <select id="profFilterStatus" onchange="reloadEmpProfileFilters('${esc(e.emp_code)}')">
+              <option value="">All Task Status</option>
+              ${['pending', 'in_progress', 'under_review', 'flagged', 'approved', 'needs_revision', 'rejected'].map((st) => `<option value="${st}" ${filters.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+            </select>
+            <select id="profFilterDept" onchange="reloadEmpProfileFilters('${esc(e.emp_code)}')">
+              <option value="">All Departments</option>
+              ${depts.map((d) => `<option value="${esc(d)}" ${filters.department === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+            </select>
+            <select id="profFilterProj" onchange="reloadEmpProfileFilters('${esc(e.emp_code)}')">
+              <option value="">All Projects</option>
+              ${projects.map((p) => `<option value="${p.id}" ${Number(filters.project_id) === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+            </select>
+            <input type="date" id="profFilterDateFrom" value="${esc(filters.date_from || '')}" onchange="reloadEmpProfileFilters('${esc(e.emp_code)}')" title="Assigned From Date" />
+          </div>
+
+          <div class="mode-switcher" id="profSubTabBar" style="flex-wrap:wrap;">
+            <button type="button" class="mode-tab active" onclick="switchProfSubTab(this, 'profTabTasks')">Tasks (${(data.tasks || []).length})</button>
+            <button type="button" class="mode-tab" onclick="switchProfSubTab(this, 'profTabFiles')">Uploaded Files (${(data.submissions || []).length})</button>
+            <button type="button" class="mode-tab" onclick="switchProfSubTab(this, 'profTabSkills')">Skills &amp; Feedback</button>
+            <button type="button" class="mode-tab" onclick="switchProfSubTab(this, 'profTabAtt')">Attendance (${(data.attendance_history || []).length})</button>
+          </div>
+
+          <div id="profTabTasks" class="prof-subpanel">
+            ${(data.tasks || []).length ? data.tasks.map((t) => `
+              <div class="ai-hist-item" style="margin-bottom:8px;cursor:pointer;" onclick="openTaskDetailModal(${t.id})">
+                <div class="ai-task-top">
+                  <div><strong>${esc(t.task_code)}: ${esc(t.title)}</strong><div class="muted-sm">${esc(t.department)}${t.project_name ? ` • ${esc(t.project_name)}` : ''} • Due: ${esc(String(t.deadline_at || '').slice(0, 16).replace('T', ' '))}</div></div>
+                  <div style="display:flex;gap:6px;align-items:center;">${formatTaskStatusBadge(t.status)}${t.latest_score !== null && t.latest_score !== undefined ? `<span class="badge badge-blue">${t.latest_score}/100</span>` : ''}</div>
+                </div>
+              </div>
+            `).join('') : '<p class="muted-sm">No tasks match these filters.</p>'}
+          </div>
+
+          <div id="profTabFiles" class="prof-subpanel hidden">
+            ${(data.submissions || []).length ? data.submissions.map((s) => `
+              <div class="ai-hist-item" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <div>
+                  <strong>${esc(s.file_name || `Submission v${s.version_number}`)}</strong>
+                  <div class="muted-sm">Task #${s.task_id} &bull; ${esc(String(s.submitted_at || '').slice(0, 16).replace('T', ' '))} &bull; Declared AI: ${s.declared_ai_pct}%</div>
+                  <div class="muted-sm">${esc(s.deliverable_summary)}</div>
+                </div>
+                ${s.file_name ? `<button type="button" class="btn-outline-sm" onclick="downloadSubmissionFile(${s.id})"><i class="fa-solid fa-download"></i> Download</button>` : ''}
+              </div>
+            `).join('') : '<p class="muted-sm">No uploaded deliverables yet.</p>'}
+          </div>
+
+          <div id="profTabSkills" class="prof-subpanel hidden">
+            <div class="ai-hist-item" style="margin-bottom:10px;">
+              <strong>AI Skill Analysis</strong>
+              <p class="muted-sm" style="margin:4px 0;">Strengths: ${sa.strengths?.length ? sa.strengths.map(esc).join(', ') : 'Developing track record'}</p>
+              ${sa.improvement_areas?.length ? `<p class="muted-sm" style="color:#fbbf24;">Areas Needing Focus: ${sa.improvement_areas.map(esc).join(', ')}</p>` : ''}
+            </div>
+            ${(data.manager_feedback || []).map((f) => `
+              <div class="ai-hist-item" style="margin-bottom:8px;">
+                <strong>Task #${f.task_id} — ${esc(f.decision)}</strong>
+                <div class="muted-sm">${esc(f.feedback)} ${f.override_reason ? `(Override: ${esc(f.override_reason)})` : ''} &bull; By ${esc(f.reviewed_by || '-')}</div>
+              </div>
+            `).join('') || '<p class="muted-sm">No manager review feedback logged yet.</p>'}
+          </div>
+
+          <div id="profTabAtt" class="prof-subpanel hidden">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Date</th><th>Status</th><th>Mode</th><th>In</th><th>Out</th><th>Hours</th></tr></thead>
+                <tbody>
+                  ${(data.attendance_history || []).slice(0, 20).map((a) => `
+                    <tr>
+                      <td>${esc(a.date)}</td>
+                      <td>${esc(a.status)}</td>
+                      <td>${esc(a.attendance_mode || 'office')}</td>
+                      <td>${esc(a.check_in_hhmm || a.marked_time || '-')}</td>
+                      <td>${esc(a.check_out_hhmm || '-')}</td>
+                      <td>${a.working_hours || 0}h</td>
+                    </tr>
+                  `).join('') || '<tr><td colspan="6" class="muted-sm">No attendance logs yet.</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `, { wide: true });
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.switchProfSubTab = function (btn, panelId) {
+    btn.closest('#profSubTabBar')?.querySelectorAll('.mode-tab').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    btn.closest('.modal-body')?.querySelectorAll('.prof-subpanel').forEach((p) => p.classList.toggle('hidden', p.id !== panelId));
+  };
+
+  window.reloadEmpProfileFilters = function (empCode) {
+    window.openEmployeeProfileModal(empCode, {
+      status: document.getElementById('profFilterStatus')?.value || '',
+      department: document.getElementById('profFilterDept')?.value || '',
+      project_id: document.getElementById('profFilterProj')?.value || '',
+      date_from: document.getElementById('profFilterDateFrom')?.value || ''
+    });
+  };
+
+  /* ==================== COMPANY DOCUMENT MANAGEMENT ==================== */
+  window.loadDocumentsTab = async function () {
+    const q = document.getElementById('docSearchInput')?.value.trim() || '';
+    const category = document.getElementById('docFilterCat')?.value || '';
+    const [metaRes, docsRes] = await Promise.all([
+      aiState.meta.departments.length ? Promise.resolve(aiState.meta) : api('/api/tasks/meta'),
+      api(`/api/documents?q=${encodeURIComponent(q)}&category=${encodeURIComponent(category)}`)
+    ]);
+    aiState.meta = metaRes;
+    aiState.documents = docsRes.documents || [];
+    fillDepartmentSelects(metaRes.departments || []);
+
+    const list = document.getElementById('documentsVaultList');
+    if (list) {
+      list.innerHTML = aiState.documents.length
+        ? aiState.documents.map((d) => `
+          <div class="ai-doc-item">
+            <div class="ai-task-top">
+              <div>
+                <strong>${esc(d.title)}</strong>
+                <div class="muted-sm">${esc(d.file_name)} &bull; ${esc(d.department)} &bull; ${(d.file_size_bytes / 1024).toFixed(1)} KB</div>
+                <div class="muted-sm">Uploaded by ${esc(d.uploaded_by)} &bull; ${esc(String(d.created_at || '').slice(0, 16).replace('T', ' '))}</div>
+              </div>
+              <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+                <span class="badge badge-blue">${esc(d.category)}</span>
+                <span class="badge badge-muted">${esc(d.access_level)}</span>
+              </div>
+            </div>
+            <div class="toolbar-actions" style="margin-top:8px;">
+              <button type="button" class="btn-outline-sm" onclick="downloadCompanyDoc(${d.id})"><i class="fa-solid fa-download"></i> Download</button>
+              ${(isManagerRole(state.user?.role) || d.uploaded_by === state.user?.username) ? `<button type="button" class="btn-danger-sm" onclick="deleteCompanyDoc(${d.id})"><i class="fa-solid fa-trash"></i></button>` : ''}
+            </div>
+          </div>
+        `).join('')
+        : `<p class="muted-sm">No documents found in vault.</p>`;
+    }
+  };
+
+  window.downloadCompanyDoc = async function (docId) {
+    try {
+      const res = await api(`/api/documents/${docId}/download`);
+      triggerBase64Download(res.file_name, res.file_content_base64, res.file_mime);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  window.deleteCompanyDoc = async function (docId) {
+    try {
+      await api(`/api/documents/${docId}`, { method: 'DELETE' });
+      showToast('Document deleted.');
+      await window.loadDocumentsTab();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  document.getElementById('docUploadForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const fileInp = document.getElementById('docFile');
+      const fileObj = await readFileAsBase64(fileInp?.files?.[0]);
+      if (!fileObj) return showToast('Select a file to upload.');
+      await api('/api/documents', {
+        method: 'POST',
+        body: {
+          title: document.getElementById('docTitle').value.trim(),
+          category: document.getElementById('docCategory').value,
+          department: document.getElementById('docDept').value,
+          access_level: document.getElementById('docAccess').value,
+          file_name: fileObj.name,
+          file_mime: fileObj.type,
+          file_content_base64: fileObj.data
+        }
+      });
+      e.target.reset();
+      showToast('Company document uploaded!');
+      await window.loadDocumentsTab();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById('docSearchInput')?.addEventListener('input', () => window.loadDocumentsTab());
+  document.getElementById('docFilterCat')?.addEventListener('change', () => window.loadDocumentsTab());
+})();

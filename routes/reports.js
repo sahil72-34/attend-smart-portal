@@ -1,6 +1,6 @@
 const express = require('express');
 const { get, all } = require('../db');
-const { authenticate, requireRole } = require('../middleware/auth');
+const { authenticate, requireRole, isEmployeeRole } = require('../middleware/auth');
 const { getPartsInTimezone, getDateRangeBounds } = require('../utils/time');
 
 const router = express.Router();
@@ -20,8 +20,9 @@ router.get('/attendance', authenticate, async (req, res) => {
     const status = req.query.status || '';
     const q = String(req.query.q || '').trim().toLowerCase();
 
-    const empCondition = req.user.role === 'employee' ? 'AND e.emp_code = ?' : '';
-    const empParams = req.user.role === 'employee' ? [req.user.employee_code || '__none__'] : [];
+    const isEmp = isEmployeeRole(req.user.role);
+    const empCondition = isEmp ? 'AND e.emp_code = ?' : '';
+    const empParams = isEmp ? [req.user.employee_code || '__none__'] : [];
 
     const employees = await all(
       `SELECT * FROM employees e WHERE e.is_active = 1 ${empCondition} ORDER BY e.emp_code ASC`,
@@ -30,7 +31,7 @@ router.get('/attendance', authenticate, async (req, res) => {
 
     const conditions = ['a.date >= ?', 'a.date <= ?'];
     const params = [from, to];
-    if (req.user.role === 'employee') {
+    if (isEmp) {
       conditions.push('a.employee_code = ?');
       params.push(req.user.employee_code || '__none__');
     }
@@ -106,7 +107,7 @@ router.get('/attendance', authenticate, async (req, res) => {
   }
 });
 
-router.get('/safety', authenticate, requireRole('admin', 'super_admin', 'hr', 'guard', 'employee'), async (req, res) => {
+router.get('/safety', authenticate, requireRole('admin', 'super_admin', 'hr', 'manager', 'guard', 'employee', 'remote_employee'), async (req, res) => {
   try {
     const settings = await get('SELECT timezone FROM office_settings WHERE id = 1');
     const tz = settings?.timezone || 'Asia/Kolkata';
@@ -120,8 +121,9 @@ router.get('/safety', authenticate, requireRole('admin', 'super_admin', 'hr', 'g
 
     const conditions = ['sv.verification_date >= ?', 'sv.verification_date <= ?'];
     const params = [from, to];
+    const isEmp = isEmployeeRole(req.user.role);
 
-    if (req.user.role === 'employee') {
+    if (isEmp) {
       conditions.push('sv.employee_code = ?');
       params.push(req.user.employee_code || '__none__');
     }
@@ -154,10 +156,10 @@ router.get('/safety', authenticate, requireRole('admin', 'super_admin', 'hr', 'g
     }
 
     const vehicles = await all(
-      req.user.role === 'employee'
+      isEmp
         ? `SELECT v.*, e.name AS employee_name, e.department FROM vehicles v LEFT JOIN employees e ON e.emp_code = v.employee_code WHERE v.is_active = 1 AND v.employee_code = ?`
         : `SELECT v.*, e.name AS employee_name, e.department FROM vehicles v LEFT JOIN employees e ON e.emp_code = v.employee_code WHERE v.is_active = 1`,
-      req.user.role === 'employee' ? [req.user.employee_code || '__none__'] : []
+      isEmp ? [req.user.employee_code || '__none__'] : []
     );
 
     const empMap = new Map();

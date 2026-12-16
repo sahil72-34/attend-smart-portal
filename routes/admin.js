@@ -241,9 +241,9 @@ router.get('/notifications/stream', authenticate, (req, res) => {
 
 router.post('/notifications/read-all', authenticate, async (req, res) => {
   try {
-    if (['admin', 'super_admin', 'hr'].includes(req.user.role)) {
-      await run(`UPDATE notifications SET is_read = 1 WHERE target_role IN ('admin', 'super_admin', 'hr') OR user_id = ?`, [req.user.id]);
-    } else if (req.user.role === 'employee') {
+    if (['admin', 'super_admin', 'hr', 'manager'].includes(req.user.role)) {
+      await run(`UPDATE notifications SET is_read = 1 WHERE target_role IN ('admin', 'super_admin', 'hr', 'manager') OR user_id = ?`, [req.user.id]);
+    } else if (['employee', 'remote_employee'].includes(req.user.role)) {
       await run(`UPDATE notifications SET is_read = 1 WHERE user_id = ? OR employee_code = ?`, [req.user.id, req.user.employee_code || '__none__']);
     } else {
       await run(`UPDATE notifications SET is_read = 1 WHERE user_id = ? OR target_role = 'guard'`, [req.user.id]);
@@ -267,7 +267,7 @@ router.patch('/notifications/:id/read', authenticate, async (req, res) => {
 });
 
 // ==================== AUDIT LOGS & BACKUPS ====================
-router.get('/audit-logs', authenticate, requireRole('admin', 'super_admin', 'hr'), async (req, res) => {
+router.get('/audit-logs', authenticate, requireRole('admin', 'super_admin', 'hr', 'manager'), async (req, res) => {
   try {
     const rows = await all('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 200');
     res.json({ logs: rows });

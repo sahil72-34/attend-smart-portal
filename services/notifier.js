@@ -17,10 +17,10 @@ function broadcastNotification(record) {
   for (const client of subscribers) {
     const matchesUser = record.user_id && Number(record.user_id) === Number(client.user.id);
     const matchesEmp = record.employee_code && client.user.employee_code === record.employee_code;
-    const isManager = ['admin', 'super_admin', 'hr'].includes(client.user.role);
+    const isManager = ['admin', 'super_admin', 'hr', 'manager'].includes(client.user.role);
     const matchesRole = record.target_role && (
       record.target_role === client.user.role ||
-      ((record.target_role === 'admin' || record.target_role === 'hr') && isManager)
+      (['admin', 'hr', 'manager'].includes(record.target_role) && isManager)
     );
     const isBroadcast = !record.user_id && !record.target_role && !record.employee_code;
     if (matchesUser || matchesEmp || matchesRole || isBroadcast) {
@@ -158,18 +158,18 @@ async function createNotification({
 
 async function getNotificationsForUser(user, limit = 60) {
   const safeLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 60));
-  if (['super_admin', 'admin', 'hr'].includes(user.role)) {
+  if (['super_admin', 'admin', 'hr', 'manager'].includes(user.role)) {
     return all(
       `SELECT * FROM notifications
-       WHERE target_role IN ('admin', 'super_admin', 'hr') OR user_id = ?
+       WHERE target_role IN ('admin', 'super_admin', 'hr', 'manager') OR user_id = ?
        ORDER BY id DESC LIMIT ?`,
       [user.id, safeLimit]
     );
   }
-  if (user.role === 'employee') {
+  if (['employee', 'remote_employee'].includes(user.role)) {
     return all(
       `SELECT * FROM notifications
-       WHERE user_id = ? OR employee_code = ? OR target_role = 'employee'
+       WHERE user_id = ? OR employee_code = ? OR target_role IN ('employee', 'remote_employee')
        ORDER BY id DESC LIMIT ?`,
       [user.id, user.employee_code || '__none__', safeLimit]
     );

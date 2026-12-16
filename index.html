@@ -11,7 +11,7 @@
   <meta name="format-detection" content="telephone=no" />
   <meta name="description" content="TEJASKP AI Software - Smart Company Management, Employee Attendance & Safety Portal" />
   <title>TEJASKP AI | Smart Attendance &amp; Safety Portal</title>
-  <link rel="manifest" href="/manifest.json?v=20" />
+  <link rel="manifest" href="/manifest.json?v=21" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/tejaskp-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/tejaskp-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -25,8 +25,9 @@
   <!-- jsPDF & AutoTable for PDF Report Export -->
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=20" />
-  <script defer src="script.js?v=20"></script>
+  <link rel="stylesheet" href="style.css?v=21" />
+  <script defer src="script.js?v=21"></script>
+  <script defer src="ai-workspace.js?v=21"></script>
 </head>
 <body>
 
@@ -107,27 +108,43 @@
         </div>
 
         <nav class="nav-menu" id="sidebarNav">
-          <button class="nav-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,hr,employee,guard">
+          <button class="nav-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee,guard">
             <i class="fa-solid fa-gauge-high"></i>
             <span>Overview</span>
           </button>
-          <button class="nav-btn" data-tab="markTab" data-roles="super_admin,admin,hr,employee">
+          <button class="nav-btn" data-tab="aiTasksTab" data-roles="super_admin,admin,manager,hr">
+            <i class="fa-solid fa-brain"></i>
+            <span>AI Task &amp; Projects</span>
+          </button>
+          <button class="nav-btn" data-tab="myWorkTab" data-roles="employee,remote_employee,super_admin,admin,manager,hr">
+            <i class="fa-solid fa-briefcase"></i>
+            <span>My Work &amp; AI</span>
+          </button>
+          <button class="nav-btn" data-tab="remoteHubTab" data-roles="super_admin,admin,manager,hr,remote_employee">
+            <i class="fa-solid fa-laptop-code"></i>
+            <span>Remote Digital Hub</span>
+          </button>
+          <button class="nav-btn" data-tab="documentsTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+            <i class="fa-solid fa-folder-open"></i>
+            <span>Company Docs</span>
+          </button>
+          <button class="nav-btn" data-tab="markTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
             <i class="fa-solid fa-calendar-check"></i>
             <span>Smart Attendance</span>
           </button>
-          <button class="nav-btn" data-tab="safetyTab" data-roles="super_admin,admin,hr,guard,employee">
+          <button class="nav-btn" data-tab="safetyTab" data-roles="super_admin,admin,manager,hr,guard,employee,remote_employee">
             <i class="fa-solid fa-helmet-safety"></i>
             <span>Vehicle &amp; Safety</span>
           </button>
-          <button class="nav-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,hr,employee">
+          <button class="nav-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
             <i class="fa-solid fa-gavel"></i>
             <span>Penalties &amp; HR</span>
           </button>
-          <button class="nav-btn" data-tab="membersTab" data-roles="super_admin,admin,hr">
+          <button class="nav-btn" data-tab="membersTab" data-roles="super_admin,admin,manager,hr">
             <i class="fa-solid fa-users-gear"></i>
             <span>Employees &amp; Users</span>
           </button>
-          <button class="nav-btn" data-tab="reportTab" data-roles="super_admin,admin,hr,guard,employee">
+          <button class="nav-btn" data-tab="reportTab" data-roles="super_admin,admin,manager,hr,guard,employee,remote_employee">
             <i class="fa-solid fa-chart-pie"></i>
             <span>Reports &amp; Export</span>
           </button>
@@ -771,15 +788,22 @@
           <form id="addMemberForm" class="member-form">
             <input type="text" id="memId" placeholder="Employee ID (e.g. 106)" required />
             <input type="text" id="memName" placeholder="Full Name" required />
-            <input type="text" id="memDept" placeholder="Department (e.g. Sales)" required />
+            <input type="text" id="memDept" list="aiDeptList" placeholder="Department (e.g. Web Development)" required />
             <input type="text" id="memDesig" placeholder="Designation (e.g. Analyst)" />
+            <input type="text" id="memPrimarySkill" list="aiDeptList" placeholder="Primary Skill (e.g. Python Development)" />
+            <input type="text" id="memSkills" placeholder="Skills (comma-separated: React, SQL, Python)" />
+            <input type="number" id="memExpYears" placeholder="Exp (Years)" min="0" max="50" step="0.5" value="1" />
             <input type="text" id="memPhone" placeholder="Phone (+91...)" />
             <input type="email" id="memEmail" placeholder="Email Address" />
             <select id="memWorkMode" title="Attendance Mode">
               <option value="both">Mode: Both (Wi-Fi + Online GPS)</option>
               <option value="office">Mode: Office Only (Company Wi-Fi)</option>
-              <option value="online">Mode: Online Only (GPS Location)</option>
+              <option value="online">Mode: Online / Remote (Digital + GPS)</option>
             </select>
+            <label class="checkbox-pill">
+              <input type="checkbox" id="memIsRemote" />
+              <span>Remote Employee</span>
+            </label>
             <label class="checkbox-pill">
               <input type="checkbox" id="memCreateLogin" checked />
               <span>Create Employee Login Account</span>
@@ -818,9 +842,11 @@
             <input type="text" id="uFullName" placeholder="Full Name" required />
             <select id="uRole">
               <option value="employee">Employee</option>
+              <option value="remote_employee">Remote Employee</option>
+              <option value="manager">Manager</option>
               <option value="guard">Security Guard</option>
               <option value="hr">HR Manager</option>
-              <option value="admin">Admin</option>
+              <option value="admin">Company Admin</option>
               <option value="super_admin">Super Admin</option>
             </select>
             <input type="text" id="uEmpCode" placeholder="Linked Emp ID (if Employee)" />
@@ -1102,16 +1128,414 @@
         </div>
       </section>
 
+      <!-- ================= TAB 7: AI TASKS, PROJECTS & ANALYTICS (ADMIN / MANAGER) ================= -->
+      <section id="aiTasksTab" class="tab-section">
+        <div id="aiAnalyticsKpis" class="stats-grid"></div>
+
+        <div class="card-box toolbar" style="margin-bottom: 16px;">
+          <div class="mode-switcher" id="aiSubTabBar" style="flex-wrap:wrap;">
+            <button type="button" class="mode-tab active" data-aisub="board"><i class="fa-solid fa-list-check"></i> Task Board</button>
+            <button type="button" class="mode-tab" data-aisub="assign"><i class="fa-solid fa-wand-magic-sparkles"></i> AI Task Assign</button>
+            <button type="button" class="mode-tab" data-aisub="projects"><i class="fa-solid fa-diagram-project"></i> Projects</button>
+            <button type="button" class="mode-tab" data-aisub="analytics"><i class="fa-solid fa-trophy"></i> Leaderboard &amp; Analytics</button>
+          </div>
+          <div class="toolbar-actions">
+            <button id="aiRefreshBtn" class="btn-outline-sm" type="button"><i class="fa-solid fa-rotate"></i> Refresh</button>
+            <button id="aiExportExcelBtn" class="btn-outline-sm" type="button"><i class="fa-solid fa-file-excel"></i> Excel</button>
+            <button id="aiExportPdfBtn" class="btn-outline-sm" type="button"><i class="fa-solid fa-file-pdf"></i> PDF</button>
+          </div>
+        </div>
+
+        <!-- Sub-view 1: Paginated Task Board -->
+        <div id="aiSubViewBoard" class="ai-subview">
+          <div class="card-box form-pad" style="margin-bottom: 16px;">
+            <div class="ai-filter-bar">
+              <div class="search-box">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="aiTaskSearch" placeholder="Search task code, title, skill, employee..." />
+              </div>
+              <select id="aiFilterDept"><option value="">All Departments</option></select>
+              <select id="aiFilterProject"><option value="">All Projects</option></select>
+              <select id="aiFilterStatus">
+                <option value="">All Statuses</option>
+                <option value="pending">Pending</option>
+                <option value="in_progress">In Progress</option>
+                <option value="under_review">Under Review</option>
+                <option value="flagged">AI Flagged (&gt;30%)</option>
+                <option value="approved">Approved</option>
+                <option value="needs_revision">Needs Revision</option>
+                <option value="rejected">Rejected</option>
+              </select>
+              <select id="aiFilterPriority">
+                <option value="">All Priorities</option>
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+          </div>
+          <div id="aiTasksBoardList" class="ai-task-grid"></div>
+          <div id="aiTasksPagination" class="ai-pagination"></div>
+        </div>
+
+        <!-- Sub-view 2: AI Task Assignment -->
+        <div id="aiSubViewAssign" class="ai-subview hidden">
+          <div class="two-col-grid">
+            <div class="card-box form-pad">
+              <div class="card-head-row">
+                <div>
+                  <h2><i class="fa-solid fa-brain"></i> AI Smart Task Assignment</h2>
+                  <p class="sub-text">Assign to one or multiple employees, or let AI match skill, experience &amp; workload balance</p>
+                </div>
+              </div>
+              <form id="aiCreateTaskForm" class="stack-form">
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Department</label>
+                    <select id="tskDept" required></select>
+                  </div>
+                  <div class="form-group">
+                    <label>Required Skill</label>
+                    <input type="text" id="tskSkill" list="aiDeptList" placeholder="e.g. Python Development" required />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Project (Optional)</label>
+                    <select id="tskProject"><option value="">No Specific Project</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label>Milestone / Phase</label>
+                    <input type="text" id="tskMilestone" placeholder="e.g. Phase 1 API Delivery" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Task Title</label>
+                  <input type="text" id="tskTitle" placeholder="Clear, actionable task title" required />
+                </div>
+                <div class="form-group">
+                  <label>Description &amp; Instructions</label>
+                  <textarea id="tskDesc" rows="3" placeholder="Detailed scope, specifications, and company requirements..."></textarea>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Expected Output</label>
+                    <input type="text" id="tskExpectedOutput" placeholder="e.g. Working module, test report, design file" />
+                  </div>
+                  <div class="form-group">
+                    <label>Evaluation Criteria (1 per line)</label>
+                    <textarea id="tskCriteria" rows="2" placeholder="Clean modular code&#10;Passes validation tests"></textarea>
+                  </div>
+                </div>
+                <div class="form-row-3">
+                  <div class="form-group">
+                    <label>Priority</label>
+                    <select id="tskPriority">
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                      <option value="urgent">Urgent</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Expected Hours</label>
+                    <input type="number" id="tskExpectedHours" min="0.5" max="200" step="0.5" value="4" />
+                  </div>
+                  <div class="form-group">
+                    <label>Deadline</label>
+                    <input type="datetime-local" id="tskDeadline" required />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Reference File (Optional, max 2.5 MB)</label>
+                    <input type="file" id="tskRefFile" />
+                  </div>
+                  <div class="form-group">
+                    <label>GitHub Repo URL (Remote/Code Tasks)</label>
+                    <input type="url" id="tskGithubUrl" placeholder="https://github.com/org/repo" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Assign To Employee(s) <span class="muted-sm">(Hold Ctrl/Tap to multi-select)</span></label>
+                  <select id="tskAssignees" multiple size="5"></select>
+                </div>
+                <label class="checkbox-pill">
+                  <input type="checkbox" id="tskRemoteFlag" />
+                  <span>100% Remote Digital Verification Workflow</span>
+                </label>
+                <div class="toolbar-actions" style="margin-top:6px;">
+                  <button type="button" id="aiRecommendBtn" class="btn-outline-sm">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> AI Recommend Best Match
+                  </button>
+                  <button type="button" id="aiAutoAssignBtn" class="btn-success-sm">
+                    <i class="fa-solid fa-robot"></i> AI Auto-Assign &amp; Create
+                  </button>
+                  <button type="submit" class="btn-primary">
+                    <i class="fa-solid fa-paper-plane"></i> Assign Selected Task(s)
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card-box form-pad">
+              <h3><i class="fa-solid fa-user-check"></i> AI Skill &amp; Workload Matcher</h3>
+              <p class="sub-text">Ranked by direct skill match, experience, verified quality score &amp; active workload balancing</p>
+              <div id="aiRecommendResults" class="ai-recommend-list">
+                <p class="muted-sm">Select a department or skill and click <strong>AI Recommend Best Match</strong> to preview ranked employees and workload capacity.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-view 3: Project Management -->
+        <div id="aiSubViewProjects" class="ai-subview hidden">
+          <div class="two-col-grid">
+            <div class="card-box form-pad">
+              <h2><i class="fa-solid fa-diagram-project"></i> Create Project &amp; Milestones</h2>
+              <form id="aiCreateProjectForm" class="stack-form">
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Project Name</label>
+                    <input type="text" id="prjName" placeholder="e.g. Q1 Client AI Automation" required />
+                  </div>
+                  <div class="form-group">
+                    <label>Department</label>
+                    <select id="prjDept" required></select>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Description</label>
+                  <textarea id="prjDesc" rows="2" placeholder="Project scope and target outcomes..."></textarea>
+                </div>
+                <div class="form-row-2">
+                  <div class="form-group">
+                    <label>Start Date</label>
+                    <input type="date" id="prjStartDate" />
+                  </div>
+                  <div class="form-group">
+                    <label>Target Date</label>
+                    <input type="date" id="prjTargetDate" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Milestones (1 per line)</label>
+                  <textarea id="prjMilestones" rows="3" placeholder="Architecture &amp; Schema&#10;Core Implementation&#10;QA &amp; Launch"></textarea>
+                </div>
+                <div class="form-group">
+                  <label>Project Members</label>
+                  <select id="prjMembers" multiple size="4"></select>
+                </div>
+                <button type="submit" class="btn-primary"><i class="fa-solid fa-folder-plus"></i> Create Project</button>
+              </form>
+            </div>
+            <div class="card-box form-pad">
+              <h3><i class="fa-solid fa-layer-group"></i> Active Company Projects</h3>
+              <div id="aiProjectsList" class="ai-projects-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-view 4: Department Analytics & Quality Leaderboard -->
+        <div id="aiSubViewAnalytics" class="ai-subview hidden">
+          <div class="charts-grid" style="margin-bottom: 20px;">
+            <div class="card-box chart-card">
+              <div class="chart-head">
+                <h3><i class="fa-solid fa-chart-column"></i> Department Completion &amp; Quality</h3>
+              </div>
+              <div class="chart-canvas-wrap"><canvas id="aiDeptChart"></canvas></div>
+            </div>
+            <div class="card-box form-pad">
+              <h3><i class="fa-solid fa-shield-halved"></i> AI 70/30 Policy Verification Stats</h3>
+              <div id="aiPolicyStatsBox" class="ai-policy-grid"></div>
+              <h4 style="margin: 14px 0 8px;">Monthly Task Reports</h4>
+              <div id="aiMonthlyReportsBox" class="ai-monthly-list"></div>
+            </div>
+          </div>
+          <div class="card-box table-card">
+            <div class="table-header-row">
+              <h3><i class="fa-solid fa-ranking-star"></i> Employee Quality &amp; Reliability Leaderboard</h3>
+              <span class="muted-sm">Ranked by verified work quality, completion &amp; reliability (not raw hours online)</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Employee</th>
+                    <th>Department</th>
+                    <th>Tasks</th>
+                    <th>Completed</th>
+                    <th>Quality Avg</th>
+                    <th>Reliability</th>
+                    <th>AI Trust</th>
+                    <th>Index</th>
+                  </tr>
+                </thead>
+                <tbody id="aiLeaderboardBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 8: MY WORK & EMPLOYEE AI DASHBOARD ================= -->
+      <section id="myWorkTab" class="tab-section">
+        <div id="myWorkKpis" class="stats-grid"></div>
+
+        <div class="card-box form-pad ai-policy-banner" style="margin-bottom: 18px;">
+          <div>
+            <strong><i class="fa-solid fa-scale-balanced"></i> Company AI Work Policy (70% Human Minimum / 30% Max AI)</strong>
+            <p class="muted-sm" style="margin: 4px 0 0;">All AI assistance must be declared honestly alongside your work process notes, edit history, or git commit trail. Delayed quality work is reviewed fairly without automatic rejection.</p>
+          </div>
+          <button id="myWorkRefreshBtn" class="btn-outline-sm" type="button"><i class="fa-solid fa-rotate"></i> Refresh</button>
+        </div>
+
+        <div class="card-box form-pad" style="margin-bottom: 20px;">
+          <div class="card-head-row">
+            <h2><i class="fa-solid fa-tasks"></i> My Assigned Tasks</h2>
+            <select id="myWorkStatusFilter" style="width:auto;min-width:150px;">
+              <option value="">All Tasks</option>
+              <option value="pending">Pending</option>
+              <option value="in_progress">In Progress</option>
+              <option value="under_review">Under Review</option>
+              <option value="flagged">AI Flagged</option>
+              <option value="approved">Approved</option>
+              <option value="needs_revision">Needs Revision</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
+          <div id="myAssignedTasksList" class="ai-task-grid"></div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="card-box form-pad">
+            <h2><i class="fa-solid fa-clock-rotate-left"></i> My Work &amp; Submission History</h2>
+            <p class="sub-text">Open previous submissions, download uploaded deliverables, and inspect AI scores &amp; Manager feedback</p>
+            <div id="myWorkHistoryList" class="ai-history-list"></div>
+          </div>
+
+          <div class="card-box form-pad">
+            <h2><i class="fa-solid fa-graduation-cap"></i> AI Skill Analysis &amp; Learning</h2>
+            <p class="sub-text">Automated strengths, improvement areas, and recommended practice exercises from your verified work</p>
+            <div id="mySkillAnalysisBox"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 9: REMOTE EMPLOYEE 100% DIGITAL HUB ================= -->
+      <section id="remoteHubTab" class="tab-section">
+        <div id="remoteHubKpis" class="stats-grid"></div>
+        <div class="card-box form-pad">
+          <div class="card-head-row">
+            <div>
+              <h2><i class="fa-solid fa-laptop-code"></i> Remote Employee Digital Work Verification</h2>
+              <p class="sub-text">100% online task assignment, milestone progress, GitHub PR / commit verification, and AI quality checks without requiring office attendance</p>
+            </div>
+            <button id="remoteHubRefreshBtn" class="btn-outline-sm" type="button"><i class="fa-solid fa-rotate"></i> Refresh</button>
+          </div>
+          <div id="remoteTasksList" class="ai-task-grid"></div>
+        </div>
+      </section>
+
+      <!-- ================= TAB 10: COMPANY DOCUMENT MANAGEMENT ================= -->
+      <section id="documentsTab" class="tab-section">
+        <div class="two-col-grid">
+          <div class="card-box form-pad">
+            <h2><i class="fa-solid fa-cloud-arrow-up"></i> Upload Company Document</h2>
+            <p class="sub-text">Central document vault with role-based permissions for policies, project specs, reports, and deliverables (max 2.5 MB)</p>
+            <form id="docUploadForm" class="stack-form">
+              <div class="form-group">
+                <label>Document Title</label>
+                <input type="text" id="docTitle" placeholder="e.g. Backend Coding Guidelines v2" required />
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>Category</label>
+                  <select id="docCategory">
+                    <option value="policy">Policy / SOP</option>
+                    <option value="project_spec">Project Spec</option>
+                    <option value="report">Report</option>
+                    <option value="training">Training Resource</option>
+                    <option value="deliverable">Deliverable</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Department</label>
+                  <select id="docDept"></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>Access Permission</label>
+                  <select id="docAccess">
+                    <option value="team">Team &amp; Employees</option>
+                    <option value="public">Company Public</option>
+                    <option value="managers_only">Managers &amp; Admin Only</option>
+                    <option value="private">Private (Uploader / Linked Employee)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Select File</label>
+                  <input type="file" id="docFile" required />
+                </div>
+              </div>
+              <button type="submit" class="btn-primary"><i class="fa-solid fa-upload"></i> Upload Document</button>
+            </form>
+          </div>
+
+          <div class="card-box form-pad">
+            <div class="card-head-row">
+              <h3><i class="fa-solid fa-folder-tree"></i> Company Document Vault</h3>
+              <div class="toolbar-actions">
+                <input type="text" id="docSearchInput" placeholder="Search docs..." style="width:160px;" />
+                <select id="docFilterCat" style="width:130px;">
+                  <option value="">All Categories</option>
+                  <option value="deliverable">Deliverables</option>
+                  <option value="policy">Policies</option>
+                  <option value="project_spec">Specs</option>
+                  <option value="report">Reports</option>
+                  <option value="training">Training</option>
+                </select>
+              </div>
+            </div>
+            <div id="documentsVaultList" class="ai-docs-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <datalist id="aiDeptList">
+        <option value="AI & Machine Learning"></option>
+        <option value="Data Science"></option>
+        <option value="Data Analytics"></option>
+        <option value="Python Development"></option>
+        <option value="Web Development"></option>
+        <option value="Frontend Development"></option>
+        <option value="Backend Development"></option>
+        <option value="Full Stack Development"></option>
+        <option value="App Development"></option>
+        <option value="UI/UX Design"></option>
+        <option value="Graphic Design"></option>
+        <option value="Video Editing"></option>
+        <option value="Digital Marketing"></option>
+        <option value="Software Testing"></option>
+        <option value="Cybersecurity"></option>
+        <option value="Database Management"></option>
+        <option value="Cloud Computing"></option>
+      </datalist>
+
       <footer class="app-footer no-print">
         <div class="app-footer-left">
-          <strong id="footerCompanyName">AttendX Pro</strong>
-          <span>&bull; Smart Attendance, Wi-Fi/GPS &amp; Vehicle Safety Portal</span>
+          <strong id="footerCompanyName">TEJASKP AI</strong>
+          <span>&bull; AI Company Management, Attendance, Task Verification &amp; Safety</span>
         </div>
         <div class="app-footer-links">
           <button type="button" class="footer-link-btn" data-footer-tab="dashboardTab">Overview</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="aiTasksTab">AI Tasks</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="myWorkTab">My Work</button>
           <button type="button" class="footer-link-btn" data-footer-tab="markTab">Attendance</button>
-          <button type="button" class="footer-link-btn" data-footer-tab="safetyTab">Vehicles</button>
-          <button type="button" class="footer-link-btn" data-footer-tab="penaltiesTab">Penalties</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="documentsTab">Docs</button>
           <button type="button" class="footer-link-btn" id="footerInstallAppBtn"><i class="fa-solid fa-download"></i> App</button>
         </div>
       </footer>
@@ -1120,23 +1544,31 @@
 
     <!-- MOBILE BOTTOM NAVIGATION BAR -->
     <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="Mobile Navigation">
-      <button type="button" class="mbn-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,hr,employee,guard">
+      <button type="button" class="mbn-btn active" data-tab="dashboardTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee,guard">
         <i class="fa-solid fa-gauge-high"></i>
         <span>Home</span>
       </button>
-      <button type="button" class="mbn-btn" data-tab="markTab" data-roles="super_admin,admin,hr,employee">
+      <button type="button" class="mbn-btn" data-tab="aiTasksTab" data-roles="super_admin,admin,manager,hr">
+        <i class="fa-solid fa-brain"></i>
+        <span>AI Tasks</span>
+      </button>
+      <button type="button" class="mbn-btn" data-tab="myWorkTab" data-roles="employee,remote_employee">
+        <i class="fa-solid fa-briefcase"></i>
+        <span>My Work</span>
+      </button>
+      <button type="button" class="mbn-btn" data-tab="markTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
         <i class="fa-solid fa-calendar-check"></i>
         <span>Attend</span>
       </button>
-      <button type="button" class="mbn-btn" data-tab="safetyTab" data-roles="super_admin,admin,hr,guard,employee">
+      <button type="button" class="mbn-btn" data-tab="safetyTab" data-roles="guard">
         <i class="fa-solid fa-helmet-safety"></i>
         <span>Safety</span>
       </button>
-      <button type="button" class="mbn-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,hr,employee">
-        <i class="fa-solid fa-gavel"></i>
-        <span>Penalties</span>
+      <button type="button" class="mbn-btn" data-tab="documentsTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+        <i class="fa-solid fa-folder-open"></i>
+        <span>Docs</span>
       </button>
-      <button type="button" class="mbn-btn" id="mobileMoreBtn" data-roles="super_admin,admin,hr,employee,guard">
+      <button type="button" class="mbn-btn" id="mobileMoreBtn" data-roles="super_admin,admin,manager,hr,employee,remote_employee,guard">
         <i class="fa-solid fa-bars"></i>
         <span>More</span>
       </button>

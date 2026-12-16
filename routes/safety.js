@@ -1,6 +1,6 @@
 const express = require('express');
 const { get, all, run, insert } = require('../db');
-const { authenticate, requireRole } = require('../middleware/auth');
+const { authenticate, requireRole, isEmployeeRole } = require('../middleware/auth');
 const { getPartsInTimezone } = require('../utils/time');
 const { createNotification, buildWhatsAppLink, broadcastSyncEvent } = require('../services/notifier');
 const { recordTieredPenaltyAndNotify } = require('../services/penaltyEngine');
@@ -15,7 +15,7 @@ router.get('/vehicles', authenticate, async (req, res) => {
     const type = String(req.query.type || '').trim().toLowerCase();
 
     let rows;
-    if (req.user.role === 'employee') {
+    if (isEmployeeRole(req.user.role)) {
       rows = await all(
         `SELECT v.*, e.name AS employee_name, e.department
          FROM vehicles v
@@ -54,9 +54,9 @@ router.get('/vehicles', authenticate, async (req, res) => {
   }
 });
 
-router.post('/vehicles', authenticate, requireRole('admin', 'super_admin', 'hr', 'guard', 'employee'), async (req, res) => {
+router.post('/vehicles', authenticate, requireRole('admin', 'super_admin', 'hr', 'guard', 'employee', 'remote_employee'), async (req, res) => {
   try {
-    const empCode = req.user.role === 'employee'
+    const empCode = isEmployeeRole(req.user.role)
       ? req.user.employee_code
       : String(req.body.employee_code || '').trim();
     const vehicleType = String(req.body.vehicle_type || '').trim().toLowerCase();
@@ -156,7 +156,7 @@ router.get('/lookup', authenticate, requireRole('guard', 'admin', 'super_admin',
 router.get('/dashboard', authenticate, async (req, res) => {
   try {
     const vehicles = await all('SELECT * FROM vehicles WHERE is_active = 1');
-    const isEmployee = req.user.role === 'employee';
+    const isEmployee = isEmployeeRole(req.user.role);
     const empFilter = isEmployee ? (req.user.employee_code || '__none__') : null;
 
     const verifications = empFilter
@@ -203,7 +203,7 @@ router.get('/verifications', authenticate, async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (req.user.role === 'employee') {
+    if (isEmployeeRole(req.user.role)) {
       conditions.push('sv.employee_code = ?');
       params.push(req.user.employee_code || '__none__');
     } else if (req.user.role === 'guard' && req.query.mine === '1') {
@@ -211,7 +211,7 @@ router.get('/verifications', authenticate, async (req, res) => {
       params.push(req.user.id);
     }
 
-    if (req.query.employee_code && req.user.role !== 'employee') {
+    if (req.query.employee_code && !isEmployeeRole(req.user.role)) {
       conditions.push('sv.employee_code = ?');
       params.push(String(req.query.employee_code).trim());
     }

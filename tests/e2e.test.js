@@ -74,7 +74,7 @@ test('1. Health check, frontend assets & backend file protection', async () => {
   assert.equal(health.data.ok, true);
 
   const html = await fetch(`${baseUrl}/`).then((r) => r.text());
-  assert.ok(html.includes('AttendX Pro'));
+  assert.ok(html.includes('TEJASKP'));
 
   // Ensure server.js is NOT leaked as a raw file (falls back to SPA index.html, not node source)
   const serverProbe = await fetch(`${baseUrl}/server.js`).then((r) => r.text());
@@ -782,4 +782,186 @@ test('13. Silent 11:30 late threshold for Sahil & Mayur without exposing special
   assert.equal(isProtectedFromManualLate(mayurEmp, '2026-12-15', at1115, '10:45', 10), true);
   assert.equal(isProtectedFromManualLate(otherEmp, '2026-12-15', at1115, '10:45', 10), false);
   assert.equal(isProtectedFromManualLate(sahilEmp, '2026-12-15', at1131, '10:45', 10), false);
+});
+
+test('14. AI Smart Company Management end-to-end: employee creation, AI recommend, project, 70/30 AI verify/flag, manager review, employee profile & documents', async () => {
+  const admin = await loginAs('admin', 'NewAdminPassword@123');
+  const manager = await loginAs('manager', 'Manager@123');
+  assert.equal(manager.user.role, 'manager');
+
+  // 1. Admin creates a new remote skilled employee with login
+  const createEmp = await reqJson('/api/employees', {
+    method: 'POST',
+    cookie: admin.cookie,
+    body: {
+      emp_code: '201',
+      name: 'Kavya Nair',
+      department: 'Python Development',
+      designation: 'Senior Python Engineer',
+      primary_skill: 'Python Development',
+      skills: ['Python Development', 'AI & Machine Learning', 'Database Management'],
+      experience_years: 4.5,
+      is_remote: true,
+      work_mode: 'online',
+      create_login: true,
+      password: 'Kavya@2026'
+    }
+  });
+  assert.equal(createEmp.status, 201);
+  assert.equal(createEmp.data.employee.is_remote, true);
+  assert.equal(createEmp.data.loginInfo.role, 'remote_employee');
+
+  // 2. New remote employee logs in
+  const kavya = await loginAs(createEmp.data.loginInfo.username, 'Kavya@2026');
+  assert.equal(kavya.user.employee_code, '201');
+  assert.equal(kavya.user.role, 'remote_employee');
+
+  // 3. Create project with milestones
+  const createProj = await reqJson('/api/projects', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      name: 'AI Pipeline Revamp',
+      department: 'Python Development',
+      description: 'Build automated verification workers',
+      milestones: ['Schema Design', 'Worker Engine', 'Tests'],
+      member_codes: ['201']
+    }
+  });
+  assert.equal(createProj.status, 201);
+  const projectId = createProj.data.project.id;
+
+  // 4. AI Skill Recommendation ranks Kavya #1 for Python Development
+  const recRes = await reqJson('/api/tasks/recommend?department=Python%20Development&skill=Python%20Development', {
+    cookie: manager.cookie
+  });
+  assert.equal(recRes.status, 200);
+  assert.ok(recRes.data.recommended);
+  assert.equal(recRes.data.recommended.emp_code, '201');
+
+  // 5. Assign task via AI Auto-Assign with expected output & evaluation criteria
+  const createTask = await reqJson('/api/tasks', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      title: 'Build ETL Anomaly Detector Script',
+      department: 'Python Development',
+      required_skill: 'Python Development',
+      project_id: projectId,
+      description: 'Implement modular Python anomaly detector with unit tests and git commit history.',
+      expected_output: 'Working python module anomaly_detector.py with pytest suite',
+      evaluation_criteria: ['python', 'anomaly', 'tests'],
+      priority: 'high',
+      expected_hours: 6,
+      auto_assign: true,
+      is_remote_task: true
+    }
+  });
+  assert.equal(createTask.status, 201);
+  const taskId = createTask.data.tasks[0].id;
+  assert.equal(createTask.data.tasks[0].assigned_to_code, '201');
+
+  // 6. Employee receives task notification & updates progress
+  const kavyaNotifs = await reqJson('/api/notifications', { cookie: kavya.cookie });
+  assert.ok(kavyaNotifs.data.notifications.some((n) => n.type === 'task_assigned' && n.title.includes('ETL Anomaly')));
+
+  const progRes = await reqJson(`/api/tasks/${taskId}/progress`, {
+    method: 'PATCH',
+    cookie: kavya.cookie,
+    body: { progress_pct: 60, time_spent_minutes: 95 }
+  });
+  assert.equal(progRes.status, 200);
+  assert.equal(progRes.data.task.status, 'in_progress');
+
+  // 7. Submission v1 with 55% declared AI triggers >30% AI policy flag
+  const fileB64 = `data:text/plain;base64,${Buffer.from('def detect_anomaly(rows): return [r for r in rows if r > 10]\n# python tests ok').toString('base64')}`;
+  const subV1 = await reqJson(`/api/tasks/${taskId}/submit`, {
+    method: 'POST',
+    cookie: kavya.cookie,
+    body: {
+      deliverable_summary: 'Initial python anomaly detector draft submitted for testing.',
+      declared_ai_pct: 55,
+      ai_tools_used: 'ChatGPT',
+      file_name: 'anomaly_v1.py',
+      file_mime: 'text/x-python',
+      file_content_base64: fileB64
+    }
+  });
+  assert.equal(subV1.status, 201);
+  assert.equal(subV1.data.verification.ai_flag_triggered, true);
+  assert.equal(subV1.data.task.status, 'flagged');
+
+  // 8. Submission v2 with 15% declared AI + process log + git commits passes AI verification cleanly
+  const cleanB64 = `data:text/plain;base64,${Buffer.from('def detect_anomaly(series):\n  """Verified python anomaly detector for ETL metrics and unit tests."""\n  mean = sum(series)/len(series)\n  return [x for x in series if abs(x-mean) > 2]\n').toString('base64')}`;
+  const subV2 = await reqJson(`/api/tasks/${taskId}/submit`, {
+    method: 'POST',
+    cookie: kavya.cookie,
+    body: {
+      deliverable_summary: 'Completed modular python anomaly detector with tests covering ETL outlier edge cases.',
+      submission_notes: 'All 12 pytest assertions passed locally.',
+      declared_ai_pct: 15,
+      ai_tools_used: 'Copilot inline hints',
+      work_process_log: 'Analyzed sample ETL logs -> wrote variance threshold function -> verified pytest edge cases.',
+      git_commit_refs: 'c8f12ab, d9e4401',
+      github_pr_url: 'https://github.com/tejaskp/etl/pull/14',
+      file_name: 'anomaly_detector.py',
+      file_mime: 'text/x-python',
+      file_content_base64: cleanB64,
+      time_spent_minutes: 180
+    }
+  });
+  assert.equal(subV2.status, 201);
+  assert.equal(subV2.data.verification.ai_flag_triggered, false);
+  assert.equal(subV2.data.verification.policy_compliant, true);
+  assert.equal(subV2.data.task.status, 'under_review');
+  assert.ok(subV2.data.verification.total_score >= 70);
+
+  // 9. Admin opens employee profile and inspects task, files & skill analysis
+  const profileRes = await reqJson('/api/tasks/employee-profile/201', { cookie: admin.cookie });
+  assert.equal(profileRes.status, 200);
+  assert.equal(profileRes.data.employee.name, 'Kavya Nair');
+  assert.equal(profileRes.data.tasks.length, 1);
+  assert.equal(profileRes.data.submissions.length, 2);
+  assert.ok(profileRes.data.skill_analysis);
+
+  // 10. Manager approves the task; employee dashboard & leaderboard update automatically
+  const reviewRes = await reqJson(`/api/tasks/${taskId}/review`, {
+    method: 'PATCH',
+    cookie: manager.cookie,
+    body: {
+      decision: 'approved',
+      feedback: 'Clean human-led implementation and solid commit trail.'
+    }
+  });
+  assert.equal(reviewRes.status, 200);
+  assert.equal(reviewRes.data.task.status, 'approved');
+
+  const myDash = await reqJson('/api/tasks/my-dashboard', { cookie: kavya.cookie });
+  assert.equal(myDash.status, 200);
+  assert.equal(myDash.data.stats.approved, 1);
+
+  const analytics = await reqJson('/api/tasks/admin-analytics', { cookie: admin.cookie });
+  assert.equal(analytics.status, 200);
+  assert.ok(analytics.data.tasks.completed >= 1);
+  assert.ok(analytics.data.leaderboard.some((r) => r.emp_code === '201' && r.completed_tasks === 1));
+
+  // 11. Company Document access control: managers_only doc hidden from employee
+  const docUpload = await reqJson('/api/documents', {
+    method: 'POST',
+    cookie: admin.cookie,
+    body: {
+      title: 'Executive AI Governance Policy',
+      category: 'policy',
+      department: 'Cybersecurity',
+      access_level: 'managers_only',
+      file_name: 'policy.txt',
+      file_mime: 'text/plain',
+      file_content_base64: `data:text/plain;base64,${Buffer.from('Max 30% AI policy').toString('base64')}`
+    }
+  });
+  assert.equal(docUpload.status, 201);
+  const kavyaDocs = await reqJson('/api/documents', { cookie: kavya.cookie });
+  assert.ok(!kavyaDocs.data.documents.some((d) => d.title === 'Executive AI Governance Policy'));
+  const mgrDocs = await reqJson('/api/documents', { cookie: manager.cookie });
+  assert.ok(mgrDocs.data.documents.some((d) => d.title === 'Executive AI Governance Policy'));
 });

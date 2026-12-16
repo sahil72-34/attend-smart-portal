@@ -23,12 +23,23 @@ const state = {
   deferredInstallPrompt: null
 };
 
+function isManagerRole(role) {
+  return ['admin', 'super_admin', 'manager', 'hr'].includes(role);
+}
+function isEmployeeRole(role) {
+  return ['employee', 'remote_employee'].includes(role);
+}
+
 const TAB_META = {
-  dashboardTab: { title: 'Dashboard Overview', sub: 'Real-time workforce attendance and safety operations' },
+  dashboardTab: { title: 'Dashboard Overview', sub: 'Real-time workforce attendance, AI tasks and safety operations' },
+  aiTasksTab: { title: 'AI Task & Project Management', sub: 'Skill-matched task assignment, 70/30 AI verification, projects & quality analytics' },
+  myWorkTab: { title: 'My Work & AI Dashboard', sub: 'Assigned tasks, progress tracking, digital submissions, AI reports & learning growth' },
+  remoteHubTab: { title: 'Remote Digital Work Hub', sub: '100% digital workflow, GitHub/commit verification & project milestones' },
+  documentsTab: { title: 'Company Document Vault', sub: 'Centralized project deliverables, policies & role-controlled company files' },
   markTab: { title: 'Smart Attendance', sub: 'Network-verified check-in/out, shift timings & daily register' },
   safetyTab: { title: 'Vehicle & Safety Management', sub: 'Gate helmet & seat belt verification, vehicle registry & compliance' },
   penaltiesTab: { title: 'Penalty Management', sub: 'Review late arrivals and safety violations before payroll approval' },
-  membersTab: { title: 'Employees & Users', sub: 'Manage workforce profiles, roles, and portal logins' },
+  membersTab: { title: 'Employees & Users', sub: 'Manage workforce profiles, skills, remote flags, roles & portal logins' },
   reportTab: { title: 'Reports & Analytics', sub: 'Daily, weekly & monthly attendance and safety exports (Excel / PDF / Print)' },
   settingsTab: { title: 'Settings, Audit & Backups', sub: 'Office timings, authorized Wi-Fi IPs, penalty rules & database backups' }
 };
@@ -254,8 +265,8 @@ function configureRoleUI() {
   });
 
   // Role-specific sections visibility
-  const isManager = ['admin', 'super_admin', 'hr'].includes(u.role);
-  const isEmployee = u.role === 'employee';
+  const isManager = isManagerRole(u.role);
+  const isEmployee = isEmployeeRole(u.role);
   const isGuard = u.role === 'guard';
 
   document.getElementById('employeeQuickCard').classList.toggle('hidden', !isEmployee);
@@ -279,7 +290,7 @@ function updateNetworkPill() {
   const pill = document.getElementById('networkBadge');
   const txt = document.getElementById('networkBadgeText');
   if (!state.network) return;
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  const isManager = isManagerRole(state.user?.role);
   if (state.network.isAuthorizedNetwork) {
     pill.className = 'net-pill ok';
     pill.title = 'Server-verified Company Wi-Fi connection';
@@ -314,7 +325,7 @@ async function authorizeCurrentOfficeWifi(mode = 'exact') {
 }
 
 window.openAuthorizeWifiModal = function () {
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  const isManager = isManagerRole(state.user?.role);
   if (!isManager || !state.network) return;
   openModal('Authorize Company Wi-Fi Network', `
     <p class="sub-text" style="margin:0;">
@@ -345,7 +356,7 @@ window.handleQuickAuthorizeWifi = async function (mode) {
 };
 
 document.getElementById('networkBadge').addEventListener('click', () => {
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  const isManager = isManagerRole(state.user?.role);
   if (isManager && state.network && !state.network.isAuthorizedNetwork) {
     window.openAuthorizeWifiModal();
   }
@@ -415,6 +426,10 @@ async function loadActiveTabData() {
   if (!state.user) return;
   try {
     if (state.activeTab === 'dashboardTab') await loadDashboard();
+    else if (state.activeTab === 'aiTasksTab') await window.loadAiTasksTab?.();
+    else if (state.activeTab === 'myWorkTab') await window.loadMyWorkTab?.();
+    else if (state.activeTab === 'remoteHubTab') await window.loadRemoteHubTab?.();
+    else if (state.activeTab === 'documentsTab') await window.loadDocumentsTab?.();
     else if (state.activeTab === 'markTab') await loadAttendanceTab();
     else if (state.activeTab === 'safetyTab') await loadSafetyTab();
     else if (state.activeTab === 'penaltiesTab') await loadPenaltiesTab();
@@ -444,7 +459,7 @@ async function loadDashboard() {
   }
 
   const kpiWrap = document.getElementById('overviewKpis');
-  if (['admin', 'super_admin', 'hr'].includes(role)) {
+  if (isManagerRole(role)) {
     const k = attSummary.kpis;
     const sk = safeDash.kpis;
     kpiWrap.innerHTML = `
@@ -454,7 +469,7 @@ async function loadDashboard() {
       <div class="stat-card red"><div class="stat-icon"><i class="fa-solid fa-triangle-exclamation"></i></div><div><span>Safety Violations</span><h3>${sk.totalViolations}</h3></div></div>
     `;
     renderAdminLiveLocations();
-  } else if (role === 'employee') {
+  } else if (isEmployeeRole(role)) {
     const k = attSummary.kpis;
     const sk = safeDash.kpis;
     kpiWrap.innerHTML = `
@@ -748,7 +763,7 @@ async function loadAttendanceTab() {
   const netExplain = document.getElementById('attNetworkExplain');
   const onWifi = Boolean(netRes.network.isAuthorizedNetwork);
   const strictWifiOnly = Boolean(netRes.network.strictWifiOnly);
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  const isManager = isManagerRole(state.user?.role);
   if (onWifi) {
     netExplain.textContent = `Company Wi-Fi Verified (${netRes.network.clientIp}) — Ready to mark Present on ${netRes.network.networkName}.`;
   } else if (isManager) {
@@ -759,7 +774,7 @@ async function loadAttendanceTab() {
     netExplain.textContent = `Outside Company Wi-Fi (${netRes.network.clientIp}) — Connect to ${netRes.network.networkName} for Offline Present, or use Online Check-In (Live GPS).`;
   }
 
-  if (state.user.role === 'employee') {
+  if (isEmployeeRole(state.user.role)) {
     renderSelfAttendanceTags(summary.todayRecord);
     syncEmployeeLiveLocationMode(summary.todayRecord);
     renderEmployeeHistoryTable(summary.history || []);
@@ -887,9 +902,13 @@ function renderModeAndLocationCell(m) {
 
 function renderEmpPrimaryHtml(m, rec) {
   const inTime = rec?.check_in_hhmm || rec?.marked_time || '';
+  const canOpenProfile = isManagerRole(state.user?.role);
+  const nameHtml = canOpenProfile
+    ? `<button type="button" class="emp-link-btn att-emp-name" onclick="openEmployeeProfileModal('${esc(m.emp_code)}')" title="Open Employee Profile & AI Work History">${esc(m.name)}</button>`
+    : `<strong class="att-emp-name">${esc(m.name)}</strong>`;
   return `
     <div class="att-emp-name-row">
-      <strong class="att-emp-name">${esc(m.name)}</strong>
+      ${nameHtml}
       ${inTime ? `<span class="att-name-time"><i class="fa-regular fa-clock"></i> ${esc(inTime)}</span>` : ''}
     </div>
     <span class="att-emp-sub">#${esc(m.emp_code)} &bull; ${esc(m.department)}</span>
@@ -1177,7 +1196,7 @@ function startLiveLocationWatcher(source = 'online_live') {
 }
 
 function syncEmployeeLiveLocationMode(todayRec) {
-  if (!state.user || state.user.role !== 'employee') return;
+  if (!state.user || !isEmployeeRole(state.user.role)) return;
   const onWifi = Boolean(state.network?.isAuthorizedNetwork);
   const isOnlineCheckedIn = Boolean(todayRec && todayRec.check_in_time && !todayRec.check_out_time && todayRec.attendance_mode === 'online');
 
@@ -1423,7 +1442,7 @@ function populateEmployeeSelect(selectId, placeholderText) {
 async function loadSafetyTab() {
   const typeFilter = document.getElementById('svFilterType').value;
   const statusFilter = document.getElementById('svFilterStatus').value;
-  const isEmployee = state.user.role === 'employee';
+  const isEmployee = isEmployeeRole(state.user.role);
   const [dashRes, vehRes, histRes, empRes] = await Promise.all([
     api('/api/safety/dashboard'),
     api('/api/safety/vehicles'),
@@ -1468,7 +1487,7 @@ async function loadSafetyTab() {
 }
 
 function renderVehiclesTable() {
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
+  const isManager = isManagerRole(state.user.role);
   const q = (document.getElementById('vehSearchInput')?.value || '').trim().toLowerCase();
   const list = q
     ? state.vehicles.filter((v) =>
@@ -1502,7 +1521,7 @@ function renderVehiclesTable() {
 }
 
 function renderSafetyHistoryTable() {
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
+  const isManager = isManagerRole(state.user.role);
   document.getElementById('safetyHistoryBody').innerHTML = state.safetyVerifications.length
     ? state.safetyVerifications.map((sv) => `
       <tr>
@@ -1618,7 +1637,7 @@ document.getElementById('svEmpSelect')?.addEventListener('change', (e) => {
 function updateSvPenaltyOptionVisibility() {
   const wrap = document.getElementById('svPenaltyOptionWrap');
   if (!wrap) return;
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user?.role);
+  const isManager = isManagerRole(state.user?.role);
   const isViolation = document.querySelector('input[name="svCompliant"]:checked')?.value === '0';
   wrap.classList.toggle('hidden', !(isManager && isViolation));
 }
@@ -1876,7 +1895,7 @@ document.getElementById('mpEmpSelect')?.addEventListener('change', (e) => {
 async function loadPenaltiesTab() {
   const st = document.getElementById('penFilterStatus').value;
   const cat = document.getElementById('penFilterCategory').value;
-  const isManager = ['admin', 'super_admin', 'hr'].includes(state.user.role);
+  const isManager = isManagerRole(state.user.role);
 
   const [res, empRes] = await Promise.all([
     api(`/api/penalties?status=${encodeURIComponent(st)}&category=${encodeURIComponent(cat)}`),
@@ -2017,12 +2036,21 @@ async function loadMembersAndUsersTab() {
   document.getElementById('membersListBody').innerHTML = state.employees.map((m) => `
     <tr>
       <td data-label="ID"><strong>${esc(m.emp_code)}</strong></td>
-      <td data-label="Name">${esc(m.name)}</td>
+      <td data-label="Name">
+        <button type="button" class="emp-link-btn" onclick="openEmployeeProfileModal('${esc(m.emp_code)}')" title="View Employee Profile, Skills & Work History">
+          ${esc(m.name)}
+        </button>
+        ${(Number(m.is_remote) || m.work_mode === 'online') ? '<span class="badge badge-purple" style="margin-left:5px;">Remote</span>' : ''}
+        <div class="muted-sm">${esc(m.primary_skill || (Array.isArray(m.skills) && m.skills.length ? m.skills.join(', ') : ''))}</div>
+      </td>
       <td data-label="Department">${esc(m.department)}</td>
-      <td data-label="Designation">${esc(m.designation || 'Staff')}</td>
+      <td data-label="Designation">${esc(m.designation || 'Staff')} <span class="muted-sm">(${m.experience_years ?? 1}y)</span></td>
       <td data-label="Contact">${esc(m.phone || m.email || '-')}</td>
       <td data-label="Action">
         <div class="status-group">
+          <button class="btn-outline-sm" onclick="openEmployeeProfileModal('${esc(m.emp_code)}')" title="Profile & AI Work History">
+            <i class="fa-solid fa-id-card"></i> Profile
+          </button>
           <button class="btn-outline-sm" onclick="openEditMemberModal('${esc(m.emp_code)}')">
             <i class="fa-solid fa-pen"></i> Edit
           </button>
@@ -2059,34 +2087,63 @@ async function loadMembersAndUsersTab() {
 window.openEditMemberModal = function (empCode) {
   const m = state.employees.find((e) => e.emp_code === empCode);
   if (!m) return;
+  const skillStr = Array.isArray(m.skills) ? m.skills.join(', ') : '';
   openModal(`Edit Employee — ${m.name} (${m.emp_code})`, `
-    <div class="form-group">
-      <label>Full Name</label>
-      <input type="text" id="edEmpName" value="${esc(m.name)}" required />
+    <div class="form-row-2">
+      <div class="form-group">
+        <label>Full Name</label>
+        <input type="text" id="edEmpName" value="${esc(m.name)}" required />
+      </div>
+      <div class="form-group">
+        <label>Department</label>
+        <input type="text" id="edEmpDept" list="aiDeptList" value="${esc(m.department)}" required />
+      </div>
     </div>
-    <div class="form-group">
-      <label>Department</label>
-      <input type="text" id="edEmpDept" value="${esc(m.department)}" required />
+    <div class="form-row-2">
+      <div class="form-group">
+        <label>Designation</label>
+        <input type="text" id="edEmpDesig" value="${esc(m.designation || 'Employee')}" />
+      </div>
+      <div class="form-group">
+        <label>Primary Skill</label>
+        <input type="text" id="edEmpPrimarySkill" list="aiDeptList" value="${esc(m.primary_skill || '')}" />
+      </div>
     </div>
-    <div class="form-group">
-      <label>Designation</label>
-      <input type="text" id="edEmpDesig" value="${esc(m.designation || 'Employee')}" />
+    <div class="form-row-2">
+      <div class="form-group">
+        <label>Skills (comma-separated)</label>
+        <input type="text" id="edEmpSkills" value="${esc(skillStr)}" />
+      </div>
+      <div class="form-group">
+        <label>Experience (Years)</label>
+        <input type="number" id="edEmpExp" min="0" max="50" step="0.5" value="${Number(m.experience_years ?? 1)}" />
+      </div>
     </div>
-    <div class="form-group">
-      <label>WhatsApp / Phone Number</label>
-      <input type="text" id="edEmpPhone" value="${esc(m.phone || '')}" placeholder="e.g. 9876543210" />
+    <div class="form-row-2">
+      <div class="form-group">
+        <label>WhatsApp / Phone Number</label>
+        <input type="text" id="edEmpPhone" value="${esc(m.phone || '')}" placeholder="e.g. 9876543210" />
+      </div>
+      <div class="form-group">
+        <label>Email</label>
+        <input type="email" id="edEmpEmail" value="${esc(m.email || '')}" />
+      </div>
     </div>
-    <div class="form-group">
-      <label>Email</label>
-      <input type="email" id="edEmpEmail" value="${esc(m.email || '')}" />
-    </div>
-    <div class="form-group">
-      <label>Attendance Mode</label>
-      <select id="edEmpWorkMode">
-        <option value="both" ${(!m.work_mode || m.work_mode === 'both') ? 'selected' : ''}>Both (Company Wi-Fi + Online GPS)</option>
-        <option value="office" ${m.work_mode === 'office' ? 'selected' : ''}>Office Only (Company Wi-Fi Required)</option>
-        <option value="online" ${m.work_mode === 'online' ? 'selected' : ''}>Online Only (GPS Saved Location)</option>
-      </select>
+    <div class="form-row-2">
+      <div class="form-group">
+        <label>Attendance Mode</label>
+        <select id="edEmpWorkMode">
+          <option value="both" ${(!m.work_mode || m.work_mode === 'both') ? 'selected' : ''}>Both (Company Wi-Fi + Online GPS)</option>
+          <option value="office" ${m.work_mode === 'office' ? 'selected' : ''}>Office Only (Company Wi-Fi Required)</option>
+          <option value="online" ${m.work_mode === 'online' ? 'selected' : ''}>Online / Remote (Digital + GPS)</option>
+        </select>
+      </div>
+      <div class="form-group" style="justify-content:flex-end;">
+        <label class="checkbox-pill">
+          <input type="checkbox" id="edEmpIsRemote" ${Number(m.is_remote) || m.work_mode === 'online' ? 'checked' : ''} />
+          <span>Remote Digital Employee</span>
+        </label>
+      </div>
     </div>
     <button type="button" class="btn-primary btn-full" onclick="submitEditMember('${esc(m.emp_code)}')">Save Employee Details</button>
   `);
@@ -2100,9 +2157,13 @@ window.submitEditMember = async function (empCode) {
         name: document.getElementById('edEmpName').value.trim(),
         department: document.getElementById('edEmpDept').value.trim(),
         designation: document.getElementById('edEmpDesig').value.trim(),
+        primary_skill: document.getElementById('edEmpPrimarySkill').value.trim(),
+        skills: document.getElementById('edEmpSkills').value.split(',').map((s) => s.trim()).filter(Boolean),
+        experience_years: Number(document.getElementById('edEmpExp').value || 1),
         phone: document.getElementById('edEmpPhone').value.trim(),
         email: document.getElementById('edEmpEmail').value.trim(),
-        work_mode: document.getElementById('edEmpWorkMode').value
+        work_mode: document.getElementById('edEmpWorkMode').value,
+        is_remote: document.getElementById('edEmpIsRemote').checked
       }
     });
     closeModal();
@@ -2141,6 +2202,8 @@ window.submitResetUserPassword = async function (userId) {
 document.getElementById('addMemberForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
+    const rawSkills = document.getElementById('memSkills')?.value || '';
+    const primarySkill = document.getElementById('memPrimarySkill')?.value.trim() || document.getElementById('memDept').value.trim();
     const res = await api('/api/employees', {
       method: 'POST',
       body: {
@@ -2148,6 +2211,10 @@ document.getElementById('addMemberForm').addEventListener('submit', async (e) =>
         name: document.getElementById('memName').value.trim(),
         department: document.getElementById('memDept').value.trim(),
         designation: document.getElementById('memDesig').value.trim(),
+        primary_skill: primarySkill,
+        skills: rawSkills.split(',').map((s) => s.trim()).filter(Boolean),
+        experience_years: Number(document.getElementById('memExpYears')?.value || 1),
+        is_remote: Boolean(document.getElementById('memIsRemote')?.checked),
         phone: document.getElementById('memPhone').value.trim(),
         email: document.getElementById('memEmail').value.trim(),
         work_mode: document.getElementById('memWorkMode').value,
@@ -2499,7 +2566,7 @@ let lastSyncAt = 0;
 
 function scheduleLiveTabSync(force = false) {
   if (!state.user || document.hidden) return;
-  const syncableTabs = ['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab'];
+  const syncableTabs = ['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab', 'aiTasksTab', 'myWorkTab', 'remoteHubTab', 'documentsTab'];
   if (!syncableTabs.includes(state.activeTab)) return;
   const now = Date.now();
   if (!force && now - lastSyncAt < 2000) return;
@@ -2517,7 +2584,7 @@ function startNotificationPolling(intervalMs = 5000) {
   notifPollTimer = setInterval(() => {
     if (state.user && !document.hidden) {
       refreshNotifications();
-      if (['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab'].includes(state.activeTab)) {
+      if (['dashboardTab', 'markTab', 'safetyTab', 'penaltiesTab', 'aiTasksTab', 'myWorkTab', 'remoteHubTab'].includes(state.activeTab)) {
         lastSyncAt = Date.now();
         loadActiveTabData();
       }
@@ -2624,7 +2691,9 @@ document.getElementById('markAllNotifsReadBtn').addEventListener('click', async 
 });
 
 /* ==================== MODAL & ACCOUNT PASSWORD ==================== */
-function openModal(title, html) {
+function openModal(title, html, opts = {}) {
+  const card = document.querySelector('#modalOverlay .modal-card');
+  if (card) card.classList.toggle('modal-wide', Boolean(opts && opts.wide));
   document.getElementById('modalTitle').textContent = title;
   document.getElementById('modalBody').innerHTML = html;
   document.getElementById('modalOverlay').classList.remove('hidden');

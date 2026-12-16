@@ -58,7 +58,7 @@ router.post('/login', async (req, res) => {
       `SELECT * FROM users
        WHERE LOWER(username) = LOWER(?)
           OR LOWER(email) = LOWER(?)
-          OR (role = 'employee' AND (
+          OR (role IN ('employee', 'remote_employee') AND (
             LOWER(COALESCE(employee_code, '')) = LOWER(?)
             OR LOWER(REPLACE(username, ' ', '')) = ?
             OR LOWER(REPLACE(full_name, ' ', '')) = ?
@@ -72,7 +72,7 @@ router.post('/login', async (req, res) => {
     }
 
     let valid = await bcrypt.compare(password, user.password_hash);
-    if (!valid && user.role === 'employee') {
+    if (!valid && ['employee', 'remote_employee'].includes(user.role)) {
       // Allow case/space variations (e.g. "Dhanashree@1234" or "Saniya Malek@1234") ONLY when still on default <name>@1234 password
       const slug = makeEmployeeSlug(user.full_name || user.username, user.employee_code);
       const canonicalDefault = `${slug}@1234`;
@@ -240,10 +240,10 @@ router.post('/users', authenticate, requireRole('admin', 'super_admin', 'hr'), a
       return res.status(400).json({ error: 'Password must be at least 6 characters.' });
     }
     const allowedRoles = req.user.role === 'super_admin'
-      ? ['super_admin', 'admin', 'hr', 'guard', 'employee']
+      ? ['super_admin', 'admin', 'manager', 'hr', 'guard', 'employee', 'remote_employee']
       : req.user.role === 'admin'
-        ? ['admin', 'hr', 'guard', 'employee']
-        : ['guard', 'employee'];
+        ? ['admin', 'manager', 'hr', 'guard', 'employee', 'remote_employee']
+        : ['guard', 'employee', 'remote_employee'];
     if (!allowedRoles.includes(role)) {
       return res.status(403).json({ error: 'You cannot assign that role.' });
     }

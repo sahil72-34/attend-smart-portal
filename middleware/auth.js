@@ -79,6 +79,14 @@ function requireRole(...allowedRoles) {
   };
 }
 
+function isManagerRole(role) {
+  return ['super_admin', 'admin', 'hr', 'manager'].includes(role);
+}
+
+function isEmployeeRole(role) {
+  return ['employee', 'remote_employee'].includes(role);
+}
+
 module.exports = {
   JWT_SECRET,
   COOKIE_NAME,
@@ -86,5 +94,7 @@ module.exports = {
   setAuthCookie,
   clearAuthCookie,
   authenticate,
-  requireRole
+  requireRole,
+  isManagerRole,
+  isEmployeeRole
 };

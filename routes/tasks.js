@@ -1,0 +1,1142 @@
+const express = require('express');
+const { get, all, run, insert } = require('../db');
+const { SUPPORTED_DEPARTMENTS } = require('../db/seed');
+const { authenticate, requireRole, isEmployeeRole, isManagerRole } = require('../middleware/auth');
+const { createNotification, broadcastSyncEvent } = require('../services/notifier');
+const { logAudit } = require('../services/audit');
+const {
+  sha256Hex,
+  extractTextPreview,
+  recommendEmployeesForTask,
+  evaluateTaskSubmission,
+  analyzeEmployeeSkillsAndLearning
+} = require('../services/aiEngine');
+
+const router = express.Router();
+const MAX_UPLOAD_BYTES = 2.5 * 1024 * 1024;
+
+function decodeBase64Size(b64) {
+  if (!b64 || typeof b64 !== 'string') return 0;
+  const clean = b64.includes(',') ? b64.split(',').pop() : b64;
+  return Math.floor((clean.length * 3) / 4);
+}
+
+function safeJsonArray(raw, fallback = []) {
+  if (Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function hydrateTask(row) {
+  if (!row) return null;
+  const deadlineMs = Date.parse(row.deadline_at || '');
+  const nowMs = Date.now();
+  const isTerminal = ['approved', 'cancelled'].includes(row.status);
+  const autoDelayed = !isTerminal && !row.actual_completed_at && Number.isFinite(deadlineMs) && nowMs > deadlineMs;
+  return {
+    ...row,
+    evaluation_criteria: safeJsonArray(row.evaluation_criteria_json),
+    is_remote_task: Boolean(Number(row.is_remote_task)),
+    is_delayed: Boolean(Number(row.is_delayed) || autoDelayed),
+    has_reference_file: Boolean(row.reference_file_name)
+  };
+}
+
+function hydrateVerification(v) {
+  if (!v) return null;
+  return {
+    ...v,
+    policy_compliant: Boolean(Number(v.policy_compliant)),
+    ai_flag_triggered: Boolean(Number(v.ai_flag_triggered)),
+    evidence_checked: safeJsonArray(v.evidence_checked_json),
+    completed_requirements: safeJsonArray(v.completed_requirements_json),
+    missing_requirements: safeJsonArray(v.missing_requirements_json),
+    mistakes_found: safeJsonArray(v.mistakes_found_json),
+    suggestions: safeJsonArray(v.suggestions_json)
+  };
+}
+
+async function recalculateEmployeeScores(employeeCode) {
+  if (!employeeCode) return;
+  const [tasks, verifs] = await Promise.all([
+    all('SELECT id, status, latest_score, is_delayed FROM tasks WHERE assigned_to_code = ?', [employeeCode]),
+    all('SELECT total_score, human_contribution_pct, policy_compliant FROM ai_verifications WHERE employee_code = ?', [employeeCode])
+  ]);
+  const scoredTasks = tasks.filter((t) => t.latest_score !== null && t.latest_score !== undefined);
+  const avgTaskScore = scoredTasks.length
+    ? scoredTasks.reduce((sum, t) => sum + Number(t.latest_score || 0), 0) / scoredTasks.length
+    : 100;
+  const approvedCount = tasks.filter((t) => t.status === 'approved').length;
+  const rejectedCount = tasks.filter((t) => t.status === 'rejected').length;
+  const perfScore = Math.max(
+    0,
+    Math.min(100, Math.round(avgTaskScore + Math.min(5, approvedCount) - rejectedCount * 4))
+  );
+
+  let trustScore = 100;
+  if (verifs.length) {
+    const compliantCount = verifs.filter((v) => Number(v.policy_compliant) === 1).length;
+    const avgHuman = verifs.reduce((s, v) => s + Number(v.human_contribution_pct || 100), 0) / verifs.length;
+    trustScore = Math.max(0, Math.min(100, Math.round((compliantCount / verifs.length) * 60 + avgHuman * 0.4)));
+  }
+
+  await run(
+    'UPDATE employees SET performance_score = ?, ai_trust_score = ? WHERE emp_code = ?',
+    [perfScore, trustScore, employeeCode]
+  );
+}
+
+router.get('/meta', authenticate, async (_req, res) => {
+  try {
+    const projects = await all("SELECT id, name, code, department, status FROM projects WHERE status != 'archived' ORDER BY id DESC");
+    res.json({
+      departments: SUPPORTED_DEPARTMENTS,
+      projects,
+      priorities: ['low', 'medium', 'high', 'urgent'],
+      statuses: ['pending', 'in_progress', 'under_review', 'flagged', 'approved', 'rejected', 'needs_revision']
+    });
+  } catch (err) {
+    console.error('[Tasks Meta Error]', err);
+    res.status(500).json({ error: 'Failed to load task metadata.' });
+  }
+});
+
+router.get('/recommend', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const department = String(req.query.department || '').trim();
+    const requiredSkill = String(req.query.skill || req.query.required_skill || '').trim();
+
+    const [employees, activeRows] = await Promise.all([
+      all('SELECT * FROM employees WHERE is_active = 1 ORDER BY name ASC'),
+      all("SELECT assigned_to_code FROM tasks WHERE status NOT IN ('approved', 'cancelled')")
+    ]);
+
+    const activeCounts = new Map();
+    for (const r of activeRows) {
+      activeCounts.set(r.assigned_to_code, (activeCounts.get(r.assigned_to_code) || 0) + 1);
+    }
+
+    const hydratedEmps = employees.map((e) => ({
+      ...e,
+      skills: safeJsonArray(e.skills_json)
+    }));
+
+    const result = recommendEmployeesForTask({
+      department,
+      requiredSkill,
+      employees: hydratedEmps,
+      activeTaskCounts: activeCounts
+    });
+
+    res.json(result);
+  } catch (err) {
+    console.error('[Recommend Employees Error]', err);
+    res.status(500).json({ error: 'Failed to recommend employees.' });
+  }
+});
+
+router.get('/my-dashboard', authenticate, async (req, res) => {
+  try {
+    const targetCode = isEmployeeRole(req.user.role)
+      ? req.user.employee_code
+      : String(req.query.employee_code || req.user.employee_code || '').trim();
+
+    if (!targetCode) {
+      return res.json({
+        employee: null,
+        stats: { total: 0, pending: 0, in_progress: 0, under_review: 0, approved: 0, rejected: 0, overdue: 0, flagged: 0, performance_score: 100, ai_trust_score: 100 },
+        tasks: [],
+        submissions: [],
+        verifications: [],
+        skill_analysis: null
+      });
+    }
+
+    const [employee, rawTasks, submissions, rawVerifs, projects] = await Promise.all([
+      get('SELECT * FROM employees WHERE emp_code = ?', [targetCode]),
+      all('SELECT * FROM tasks WHERE assigned_to_code = ? ORDER BY id DESC', [targetCode]),
+      all(
+        `SELECT s.id, s.task_id, s.employee_code, s.version_number, s.submission_notes, s.deliverable_summary,
+                s.file_name, s.file_mime, s.file_size_bytes, s.file_hash, s.declared_ai_pct, s.ai_tools_used,
+                s.work_process_log, s.git_commit_refs, s.edit_history_summary, s.github_pr_url, s.time_spent_minutes, s.submitted_at,
+                t.task_code, t.title AS task_title, t.department, t.status AS task_status
+         FROM task_submissions s
+         LEFT JOIN tasks t ON t.id = s.task_id
+         WHERE s.employee_code = ?
+         ORDER BY s.id DESC LIMIT 100`,
+        [targetCode]
+      ),
+      all('SELECT * FROM ai_verifications WHERE employee_code = ? ORDER BY id DESC LIMIT 100', [targetCode]),
+      all('SELECT id, name, code FROM projects')
+    ]);
+
+    const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const tasks = rawTasks.map((t) => {
+      const h = hydrateTask(t);
+      const prj = t.project_id ? projectMap.get(t.project_id) : null;
+      return { ...h, project_name: prj ? prj.name : '' };
+    });
+
+    const verifications = rawVerifs.map(hydrateVerification);
+    const verifBySub = new Map(verifications.map((v) => [v.submission_id, v]));
+    const enrichedSubmissions = submissions.map((s) => ({
+      ...s,
+      verification: verifBySub.get(s.id) || null
+    }));
+
+    const stats = {
+      total: tasks.length,
+      pending: tasks.filter((t) => t.status === 'pending').length,
+      in_progress: tasks.filter((t) => t.status === 'in_progress').length,
+      under_review: tasks.filter((t) => ['under_review', 'flagged'].includes(t.status)).length,
+      approved: tasks.filter((t) => t.status === 'approved').length,
+      rejected: tasks.filter((t) => ['rejected', 'needs_revision'].includes(t.status)).length,
+      overdue: tasks.filter((t) => t.is_delayed && t.status !== 'approved').length,
+      flagged: tasks.filter((t) => t.latest_ai_status === 'flagged' || t.status === 'flagged').length,
+      performance_score: employee ? Number(employee.performance_score ?? 100) : 100,
+      ai_trust_score: employee ? Number(employee.ai_trust_score ?? 100) : 100
+    };
+
+    const hydratedEmp = employee ? { ...employee, skills: safeJsonArray(employee.skills_json) } : { emp_code: targetCode, name: targetCode };
+    const skillAnalysis = analyzeEmployeeSkillsAndLearning({ employee: hydratedEmp, tasks, verifications });
+
+    res.json({
+      employee: hydratedEmp,
+      stats,
+      tasks,
+      submissions: enrichedSubmissions,
+      verifications,
+      skill_analysis: skillAnalysis
+    });
+  } catch (err) {
+    console.error('[My Dashboard Error]', err);
+    res.status(500).json({ error: 'Failed to load employee AI dashboard.' });
+  }
+});
+
+router.get('/admin-analytics', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const [employees, attendanceToday, rawTasks, verifications] = await Promise.all([
+      all('SELECT * FROM employees WHERE is_active = 1 ORDER BY name ASC'),
+      all('SELECT employee_code, status FROM attendance WHERE date = ?', [today]),
+      all('SELECT * FROM tasks'),
+      all('SELECT * FROM ai_verifications')
+    ]);
+
+    const tasks = rawTasks.map(hydrateTask);
+    const attMap = new Map(attendanceToday.map((a) => [a.employee_code, a.status]));
+    const remoteEmps = employees.filter((e) => Number(e.is_remote) === 1 || e.work_mode === 'online');
+    const onsiteEmps = employees.filter((e) => Number(e.is_remote) !== 1 && e.work_mode !== 'online');
+    const presentCount = attendanceToday.filter((a) => ['present', 'late', 'wfh', 'half_day'].includes(a.status)).length;
+    const absentCount = attendanceToday.filter((a) => a.status === 'absent').length;
+
+    const deptBuckets = new Map();
+    for (const e of employees) {
+      const d = e.department || 'General';
+      if (!deptBuckets.has(d)) {
+        deptBuckets.set(d, { department: d, employees: 0, tasks: 0, completed: 0, delayed: 0, scores: [] });
+      }
+      deptBuckets.get(d).employees += 1;
+    }
+    for (const t of tasks) {
+      const d = t.department || 'General';
+      if (!deptBuckets.has(d)) {
+        deptBuckets.set(d, { department: d, employees: 0, tasks: 0, completed: 0, delayed: 0, scores: [] });
+      }
+      const b = deptBuckets.get(d);
+      b.tasks += 1;
+      if (t.status === 'approved') b.completed += 1;
+      if (t.is_delayed) b.delayed += 1;
+      if (t.latest_score !== null && t.latest_score !== undefined) b.scores.push(Number(t.latest_score));
+    }
+
+    const departmentPerformance = Array.from(deptBuckets.values()).map((b) => ({
+      department: b.department,
+      employees: b.employees,
+      tasks: b.tasks,
+      completed: b.completed,
+      delayed: b.delayed,
+      completion_rate: b.tasks ? Math.round((b.completed / b.tasks) * 100) : 0,
+      avg_score: b.scores.length ? Math.round(b.scores.reduce((s, v) => s + v, 0) / b.scores.length) : null
+    }));
+
+    // Monthly task summary (last 6 months)
+    const monthBuckets = new Map();
+    for (const t of tasks) {
+      const m = String(t.assigned_at || t.created_at || today).slice(0, 7);
+      if (!monthBuckets.has(m)) monthBuckets.set(m, { month: m, assigned: 0, completed: 0, delayed: 0, scores: [] });
+      const mb = monthBuckets.get(m);
+      mb.assigned += 1;
+      if (t.status === 'approved') mb.completed += 1;
+      if (t.is_delayed) mb.delayed += 1;
+      if (t.latest_score !== null && t.latest_score !== undefined) mb.scores.push(Number(t.latest_score));
+    }
+    const monthlyReports = Array.from(monthBuckets.values())
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .slice(-6)
+      .map((m) => ({
+        month: m.month,
+        assigned: m.assigned,
+        completed: m.completed,
+        delayed: m.delayed,
+        avg_score: m.scores.length ? Math.round(m.scores.reduce((s, v) => s + v, 0) / m.scores.length) : null
+      }));
+
+    // Leaderboard based on verified work quality, completion & reliability (NOT raw online hours)
+    const leaderboard = employees
+      .map((emp) => {
+        const empTasks = tasks.filter((t) => t.assigned_to_code === emp.emp_code);
+        const approved = empTasks.filter((t) => t.status === 'approved');
+        const onTimeApproved = approved.filter((t) => !t.is_delayed).length;
+        const flagged = empTasks.filter((t) => t.latest_ai_status === 'flagged').length;
+        const scores = empTasks.map((t) => t.latest_score).filter((s) => s !== null && s !== undefined).map(Number);
+        const avgQuality = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : Number(emp.performance_score ?? 100);
+        const completionRate = empTasks.length ? Math.round((approved.length / empTasks.length) * 100) : 0;
+        const reliabilityRate = approved.length ? Math.round((onTimeApproved / approved.length) * 100) : 100;
+        const rankIndex = Math.round(avgQuality * 0.55 + completionRate * 0.25 + reliabilityRate * 0.2 - flagged * 8);
+        return {
+          emp_code: emp.emp_code,
+          name: emp.name,
+          department: emp.department,
+          primary_skill: emp.primary_skill || emp.department,
+          is_remote: Boolean(Number(emp.is_remote) || emp.work_mode === 'online'),
+          today_attendance: attMap.get(emp.emp_code) || 'unmarked',
+          total_tasks: empTasks.length,
+          completed_tasks: approved.length,
+          avg_quality_score: avgQuality,
+          completion_rate: completionRate,
+          reliability_rate: reliabilityRate,
+          ai_trust_score: Number(emp.ai_trust_score ?? 100),
+          flagged_count: flagged,
+          leaderboard_score: Math.max(0, Math.min(100, rankIndex))
+        };
+      })
+      .sort((a, b) => b.leaderboard_score - a.leaderboard_score || b.completed_tasks - a.completed_tasks);
+
+    const flaggedVerifs = verifications.filter((v) => Number(v.ai_flag_triggered) === 1).length;
+    const compliantVerifs = verifications.filter((v) => Number(v.policy_compliant) === 1).length;
+    const avgVerifScore = verifications.length
+      ? Math.round(verifications.reduce((s, v) => s + Number(v.total_score || 0), 0) / verifications.length)
+      : 0;
+    const avgDeclaredAi = verifications.length
+      ? Math.round(verifications.reduce((s, v) => s + Number(v.declared_ai_pct || 0), 0) / verifications.length)
+      : 0;
+
+    res.json({
+      workforce: {
+        total_employees: employees.length,
+        remote_employees: remoteEmps.length,
+        onsite_employees: onsiteEmps.length,
+        present_today: presentCount,
+        absent_today: absentCount
+      },
+      tasks: {
+        total: tasks.length,
+        completed: tasks.filter((t) => t.status === 'approved').length,
+        pending: tasks.filter((t) => ['pending', 'in_progress'].includes(t.status)).length,
+        delayed: tasks.filter((t) => t.is_delayed && t.status !== 'approved').length,
+        awaiting_approval: tasks.filter((t) => ['under_review', 'flagged'].includes(t.status)).length,
+        rejected: tasks.filter((t) => ['rejected', 'needs_revision'].includes(t.status)).length
+      },
+      ai_verification_stats: {
+        total_verifications: verifications.length,
+        verified_count: verifications.length - flaggedVerifs,
+        flagged_count: flaggedVerifs,
+        avg_score: avgVerifScore,
+        avg_declared_ai_pct: avgDeclaredAi,
+        policy_compliance_rate: verifications.length ? Math.round((compliantVerifs / verifications.length) * 100) : 100
+      },
+      department_performance: departmentPerformance,
+      monthly_reports: monthlyReports,
+      leaderboard
+    });
+  } catch (err) {
+    console.error('[Admin Analytics Error]', err);
+    res.status(500).json({ error: 'Failed to load AI analytics.' });
+  }
+});
+
+router.get('/employee-profile/:empCode', authenticate, async (req, res) => {
+  try {
+    const empCode = String(req.params.empCode || '').trim();
+    if (isEmployeeRole(req.user.role) && req.user.employee_code !== empCode) {
+      return res.status(403).json({ error: 'You can only view your own employee profile.' });
+    }
+
+    const employee = await get('SELECT * FROM employees WHERE emp_code = ?', [empCode]);
+    if (!employee) {
+      return res.status(404).json({ error: 'Employee not found.' });
+    }
+
+    const filterStatus = String(req.query.status || '').trim();
+    const filterDept = String(req.query.department || '').trim();
+    const filterProjectId = req.query.project_id ? Number(req.query.project_id) : null;
+    const dateFrom = String(req.query.date_from || '').trim();
+    const dateTo = String(req.query.date_to || '').trim();
+
+    const [attendance, rawTasks, submissions, rawVerifs, projects] = await Promise.all([
+      all('SELECT * FROM attendance WHERE employee_code = ? ORDER BY date DESC LIMIT 90', [empCode]),
+      all('SELECT * FROM tasks WHERE assigned_to_code = ? ORDER BY id DESC', [empCode]),
+      all(
+        `SELECT id, task_id, employee_code, version_number, submission_notes, deliverable_summary,
+                file_name, file_mime, file_size_bytes, file_hash, declared_ai_pct, ai_tools_used,
+                work_process_log, git_commit_refs, edit_history_summary, github_pr_url, time_spent_minutes, submitted_at
+         FROM task_submissions WHERE employee_code = ? ORDER BY id DESC`,
+        [empCode]
+      ),
+      all('SELECT * FROM ai_verifications WHERE employee_code = ? ORDER BY id DESC', [empCode]),
+      all('SELECT id, name, code FROM projects')
+    ]);
+
+    const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const allTasks = rawTasks.map((t) => {
+      const h = hydrateTask(t);
+      const prj = t.project_id ? projectMap.get(t.project_id) : null;
+      return { ...h, project_name: prj ? prj.name : '' };
+    });
+
+    const filteredTasks = allTasks.filter((t) => {
+      if (filterStatus && t.status !== filterStatus) return false;
+      if (filterDept && t.department !== filterDept) return false;
+      if (filterProjectId && Number(t.project_id) !== filterProjectId) return false;
+      const assignedDay = String(t.assigned_at || '').slice(0, 10);
+      if (dateFrom && assignedDay && assignedDay < dateFrom) return false;
+      if (dateTo && assignedDay && assignedDay > dateTo) return false;
+      return true;
+    });
+
+    const verifications = rawVerifs.map(hydrateVerification);
+    const hydratedEmp = {
+      ...employee,
+      skills: safeJsonArray(employee.skills_json),
+      is_remote: Boolean(Number(employee.is_remote) || employee.work_mode === 'online')
+    };
+
+    const skillAnalysis = analyzeEmployeeSkillsAndLearning({
+      employee: hydratedEmp,
+      tasks: allTasks,
+      verifications
+    });
+
+    const summary = {
+      assigned: allTasks.length,
+      completed: allTasks.filter((t) => t.status === 'approved').length,
+      pending: allTasks.filter((t) => ['pending', 'in_progress'].includes(t.status)).length,
+      under_review: allTasks.filter((t) => ['under_review', 'flagged'].includes(t.status)).length,
+      rejected: allTasks.filter((t) => ['rejected', 'needs_revision'].includes(t.status)).length,
+      delayed: allTasks.filter((t) => t.is_delayed).length,
+      flagged_ai: verifications.filter((v) => v.ai_flag_triggered).length,
+      attendance_present: attendance.filter((a) => ['present', 'late', 'wfh', 'half_day'].includes(a.status)).length,
+      attendance_absent: attendance.filter((a) => a.status === 'absent').length
+    };
+
+    const managerFeedback = verifications
+      .filter((v) => v.manager_feedback || v.override_reason)
+      .map((v) => ({
+        task_id: v.task_id,
+        decision: v.manager_decision,
+        feedback: v.manager_feedback,
+        override_reason: v.override_reason,
+        reviewed_by: v.reviewed_by,
+        reviewed_at: v.reviewed_at
+      }));
+
+    res.json({
+      employee: hydratedEmp,
+      summary,
+      attendance_history: attendance,
+      tasks: filteredTasks,
+      submissions,
+      ai_verifications: verifications,
+      skill_analysis: skillAnalysis,
+      manager_feedback: managerFeedback
+    });
+  } catch (err) {
+    console.error('[Employee Profile Error]', err);
+    res.status(500).json({ error: 'Failed to load employee profile.' });
+  }
+});
+
+router.get('/', authenticate, async (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
+    const department = String(req.query.department || '').trim();
+    const status = String(req.query.status || '').trim();
+    const priority = String(req.query.priority || '').trim();
+    const projectId = req.query.project_id ? Number(req.query.project_id) : null;
+    const assignedTo = String(req.query.assigned_to_code || '').trim();
+    const remoteOnly = req.query.is_remote_task === '1' || req.query.is_remote_task === 'true';
+    const q = String(req.query.q || '').trim().toLowerCase();
+
+    const [rawTasks, projects] = await Promise.all([
+      all(
+        `SELECT t.id, t.task_code, t.project_id, t.department, t.required_skill, t.title, t.description,
+                t.instructions, t.expected_output, t.evaluation_criteria_json, t.reference_file_name,
+                t.priority, t.assigned_to_code, t.assigned_to_name, t.assigned_by, t.assigned_at,
+                t.expected_hours, t.deadline_at, t.progress_pct, t.time_spent_minutes, t.actual_completed_at,
+                t.is_delayed, t.delay_reason, t.is_remote_task, t.github_repo_url, t.milestone_name,
+                t.status, t.latest_score, t.latest_ai_status, t.reassigned_from_code, t.reassigned_reason,
+                t.created_at, t.updated_at
+         FROM tasks t ORDER BY t.id DESC`
+      ),
+      all('SELECT id, name, code FROM projects')
+    ]);
+
+    const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const isEmp = isEmployeeRole(req.user.role);
+    const myCode = req.user.employee_code || '__none__';
+
+    const filtered = rawTasks
+      .map((t) => {
+        const h = hydrateTask(t);
+        const prj = t.project_id ? projectMap.get(t.project_id) : null;
+        return { ...h, project_name: prj ? prj.name : '' };
+      })
+      .filter((t) => {
+        if (isEmp && t.assigned_to_code !== myCode) return false;
+        if (!isEmp && assignedTo && t.assigned_to_code !== assignedTo) return false;
+        if (department && t.department !== department) return false;
+        if (status && t.status !== status) return false;
+        if (priority && t.priority !== priority) return false;
+        if (projectId && Number(t.project_id) !== projectId) return false;
+        if (remoteOnly && !t.is_remote_task) return false;
+        if (q && !(
+          t.title.toLowerCase().includes(q) ||
+          t.task_code.toLowerCase().includes(q) ||
+          (t.assigned_to_name || '').toLowerCase().includes(q) ||
+          (t.department || '').toLowerCase().includes(q) ||
+          (t.required_skill || '').toLowerCase().includes(q)
+        )) return false;
+        return true;
+      });
+
+    const total = filtered.length;
+    const start = (page - 1) * limit;
+    const items = filtered.slice(start, start + limit);
+
+    res.json({
+      tasks: items,
+      pagination: {
+        page,
+        limit,
+        total,
+        total_pages: Math.max(1, Math.ceil(total / limit))
+      }
+    });
+  } catch (err) {
+    console.error('[List Tasks Error]', err);
+    res.status(500).json({ error: 'Failed to load tasks.' });
+  }
+});
+
+router.get('/:id', authenticate, async (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const taskRow = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    if (!taskRow) return res.status(404).json({ error: 'Task not found.' });
+
+    if (isEmployeeRole(req.user.role) && taskRow.assigned_to_code !== req.user.employee_code) {
+      return res.status(403).json({ error: 'Access denied for this task.' });
+    }
+
+    const [project, submissions, verifications] = await Promise.all([
+      taskRow.project_id ? get('SELECT id, name, code, department FROM projects WHERE id = ?', [taskRow.project_id]) : null,
+      all(
+        `SELECT id, task_id, employee_code, version_number, submission_notes, deliverable_summary,
+                file_name, file_mime, file_size_bytes, file_hash, declared_ai_pct, ai_tools_used,
+                work_process_log, git_commit_refs, edit_history_summary, github_pr_url, time_spent_minutes, submitted_at
+         FROM task_submissions WHERE task_id = ? ORDER BY version_number DESC, id DESC`,
+        [taskId]
+      ),
+      all('SELECT * FROM ai_verifications WHERE task_id = ? ORDER BY id DESC', [taskId])
+    ]);
+
+    const task = {
+      ...hydrateTask(taskRow),
+      reference_file_data: undefined,
+      project
+    };
+
+    res.json({
+      task,
+      submissions,
+      verifications: verifications.map(hydrateVerification)
+    });
+  } catch (err) {
+    console.error('[Get Task Detail Error]', err);
+    res.status(500).json({ error: 'Failed to load task details.' });
+  }
+});
+
+router.get('/:id/reference-download', authenticate, async (req, res) => {
+  try {
+    const task = await get('SELECT id, assigned_to_code, reference_file_name, reference_file_data FROM tasks WHERE id = ?', [req.params.id]);
+    if (!task || !task.reference_file_data) {
+      return res.status(404).json({ error: 'Reference file not found.' });
+    }
+    if (isEmployeeRole(req.user.role) && task.assigned_to_code !== req.user.employee_code) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    res.json({
+      file_name: task.reference_file_name,
+      file_content_base64: task.reference_file_data
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to download reference file.' });
+  }
+});
+
+router.get('/submissions/:subId/download', authenticate, async (req, res) => {
+  try {
+    const sub = await get(
+      'SELECT id, task_id, employee_code, file_name, file_mime, file_content_base64 FROM task_submissions WHERE id = ?',
+      [req.params.subId]
+    );
+    if (!sub || !sub.file_content_base64) {
+      return res.status(404).json({ error: 'Submitted file not found.' });
+    }
+    if (isEmployeeRole(req.user.role) && sub.employee_code !== req.user.employee_code) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    res.json({
+      file_name: sub.file_name,
+      file_mime: sub.file_mime,
+      file_content_base64: sub.file_content_base64
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to download submission file.' });
+  }
+});
+
+router.post('/', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const title = String(req.body.title || '').trim();
+    const department = String(req.body.department || 'General').trim();
+    const requiredSkill = String(req.body.required_skill || department).trim();
+    const description = String(req.body.description || '').trim();
+    const instructions = String(req.body.instructions || '').trim();
+    const expectedOutput = String(req.body.expected_output || '').trim();
+    const priority = ['low', 'medium', 'high', 'urgent'].includes(req.body.priority) ? req.body.priority : 'medium';
+    const projectId = req.body.project_id ? Number(req.body.project_id) : null;
+    const expectedHours = Math.max(0.5, Number(req.body.expected_hours || 4));
+    const milestoneName = String(req.body.milestone_name || '').trim();
+    const githubRepoUrl = String(req.body.github_repo_url || '').trim();
+    const isRemoteTask = req.body.is_remote_task ? 1 : 0;
+
+    const criteria = Array.isArray(req.body.evaluation_criteria)
+      ? req.body.evaluation_criteria.map((c) => String(c).trim()).filter(Boolean)
+      : String(req.body.evaluation_criteria || '').split('\n').map((s) => s.trim()).filter(Boolean);
+
+    const refFileName = String(req.body.reference_file_name || '').trim();
+    const refFileData = req.body.reference_file_data ? String(req.body.reference_file_data) : null;
+    if (refFileData && decodeBase64Size(refFileData) > MAX_UPLOAD_BYTES) {
+      return res.status(400).json({ error: 'Reference file exceeds 2.5 MB limit.' });
+    }
+
+    if (!title) {
+      return res.status(400).json({ error: 'Task title is required.' });
+    }
+
+    const now = new Date();
+    const deadlineAt = req.body.deadline_at
+      ? String(req.body.deadline_at).trim()
+      : new Date(now.getTime() + expectedHours * 3600000).toISOString();
+
+    let assignees = [];
+    if (Array.isArray(req.body.assigned_to_codes) && req.body.assigned_to_codes.length) {
+      assignees = req.body.assigned_to_codes.map((c) => String(c).trim()).filter(Boolean);
+    } else if (req.body.assigned_to_code) {
+      assignees = [String(req.body.assigned_to_code).trim()];
+    } else if (req.body.auto_assign) {
+      const [employees, activeRows] = await Promise.all([
+        all('SELECT * FROM employees WHERE is_active = 1'),
+        all("SELECT assigned_to_code FROM tasks WHERE status NOT IN ('approved', 'cancelled')")
+      ]);
+      const activeCounts = new Map();
+      for (const r of activeRows) activeCounts.set(r.assigned_to_code, (activeCounts.get(r.assigned_to_code) || 0) + 1);
+      const rec = recommendEmployeesForTask({
+        department,
+        requiredSkill,
+        employees: employees.map((e) => ({ ...e, skills: safeJsonArray(e.skills_json) })),
+        activeTaskCounts: activeCounts
+      });
+      if (rec.recommended) assignees = [rec.recommended.emp_code];
+    }
+
+    if (!assignees.length) {
+      return res.status(400).json({ error: 'Select at least one employee or enable AI Auto-Assign.' });
+    }
+
+    const createdTasks = [];
+    const nowIso = now.toISOString();
+
+    for (let i = 0; i < assignees.length; i++) {
+      const code = assignees[i];
+      const emp = await get('SELECT emp_code, name, is_remote, work_mode, phone, email FROM employees WHERE emp_code = ?', [code]);
+      if (!emp) {
+        return res.status(404).json({ error: `Employee ${code} not found.` });
+      }
+
+      const taskCode = `TSK-${Date.now().toString().slice(-6)}-${i + 1}`;
+      const remoteFlag = isRemoteTask || Number(emp.is_remote) === 1 || emp.work_mode === 'online' ? 1 : 0;
+
+      const ins = await insert(
+        `INSERT INTO tasks (
+          task_code, project_id, department, required_skill, title, description, instructions,
+          expected_output, evaluation_criteria_json, reference_file_name, reference_file_data,
+          priority, assigned_to_code, assigned_to_name, assigned_by, assigned_at, expected_hours,
+          deadline_at, progress_pct, time_spent_minutes, is_remote_task, github_repo_url,
+          milestone_name, status, latest_ai_status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 'pending', 'not_submitted', ?, ?)`,
+        [
+          taskCode, projectId, department, requiredSkill, title, description, instructions,
+          expectedOutput, JSON.stringify(criteria), refFileName, refFileData,
+          priority, emp.emp_code, emp.name, req.user.username, nowIso, expectedHours,
+          deadlineAt, remoteFlag, githubRepoUrl, milestoneName, nowIso, nowIso
+        ]
+      );
+
+      await createNotification({
+        employeeCode: emp.emp_code,
+        type: 'task_assigned',
+        title: `New AI Task Assigned: ${title}`,
+        message: `${req.user.name || req.user.username} assigned "${title}" (${department} • ${priority.toUpperCase()}). Deadline: ${deadlineAt.slice(0, 16).replace('T', ' ')}.`,
+        severity: priority === 'urgent' ? 'warning' : 'info',
+        recipientPhone: emp.phone
+      });
+
+      const created = await get('SELECT * FROM tasks WHERE id = ?', [ins.id]);
+      createdTasks.push(hydrateTask(created));
+    }
+
+    await logAudit({
+      req,
+      action: 'TASK_ASSIGNED',
+      entityType: 'task',
+      entityId: createdTasks.map((t) => t.task_code).join(','),
+      details: { title, department, requiredSkill, assignees }
+    });
+    broadcastSyncEvent('tasks_updated', { action: 'assigned' });
+
+    res.status(201).json({ tasks: createdTasks, count: createdTasks.length });
+  } catch (err) {
+    console.error('[Create Task Error]', err);
+    res.status(500).json({ error: 'Failed to create task.' });
+  }
+});
+
+router.patch('/:id/progress', authenticate, async (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const task = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    if (!task) return res.status(404).json({ error: 'Task not found.' });
+
+    if (isEmployeeRole(req.user.role) && task.assigned_to_code !== req.user.employee_code) {
+      return res.status(403).json({ error: 'You can only update your own tasks.' });
+    }
+
+    const progressPct = Math.max(0, Math.min(100, Number(req.body.progress_pct ?? task.progress_pct)));
+    const timeSpentMinutes = Math.max(0, Number(req.body.time_spent_minutes ?? task.time_spent_minutes));
+    const delayReason = req.body.delay_reason !== undefined ? String(req.body.delay_reason).trim() : task.delay_reason;
+    const nowIso = new Date().toISOString();
+    const isPastDeadline = Number.isFinite(Date.parse(task.deadline_at)) && Date.now() > Date.parse(task.deadline_at);
+    const isDelayed = (isPastDeadline || Boolean(delayReason) || Boolean(Number(task.is_delayed))) && task.status !== 'approved' ? 1 : 0;
+    const nextStatus = task.status === 'pending' && progressPct > 0 ? 'in_progress' : task.status;
+
+    await run(
+      `UPDATE tasks
+       SET progress_pct = ?, time_spent_minutes = ?, delay_reason = ?, is_delayed = ?, status = ?, updated_at = ?
+       WHERE id = ?`,
+      [progressPct, timeSpentMinutes, delayReason, isDelayed, nextStatus, nowIso, taskId]
+    );
+
+    if (isDelayed && Number(task.is_delayed) === 0) {
+      await createNotification({
+        employeeCode: task.assigned_to_code,
+        type: 'task_delayed',
+        title: `Task Delayed: ${task.title}`,
+        message: `Task ${task.task_code} exceeded expected schedule. Good quality work is still evaluated fairly.${delayReason ? ` Reason: ${delayReason}` : ''}`,
+        severity: 'warning'
+      });
+      await createNotification({
+        targetRole: 'manager',
+        employeeCode: task.assigned_to_code,
+        type: 'task_delayed_alert',
+        title: `Manager Alert: Task Delayed (${task.assigned_to_name})`,
+        message: `${task.assigned_to_name} (${task.assigned_to_code}) logged a delay on "${task.title}" (${progressPct}% complete).`,
+        severity: 'warning'
+      });
+    }
+
+    broadcastSyncEvent('tasks_updated', { taskId });
+    const updated = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    res.json({ task: hydrateTask(updated) });
+  } catch (err) {
+    console.error('[Task Progress Error]', err);
+    res.status(500).json({ error: 'Failed to update task progress.' });
+  }
+});
+
+router.patch('/:id/reassign', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const newCode = String(req.body.assigned_to_code || '').trim();
+    const reason = String(req.body.reason || 'Workload balancing / availability reassignment').trim();
+    if (!newCode) return res.status(400).json({ error: 'New employee_code is required.' });
+
+    const [task, newEmp] = await Promise.all([
+      get('SELECT * FROM tasks WHERE id = ?', [taskId]),
+      get('SELECT emp_code, name, is_remote, work_mode FROM employees WHERE emp_code = ?', [newCode])
+    ]);
+    if (!task) return res.status(404).json({ error: 'Task not found.' });
+    if (!newEmp) return res.status(404).json({ error: 'Target employee not found.' });
+
+    const nowIso = new Date().toISOString();
+    const prevCode = task.assigned_to_code;
+    await run(
+      `UPDATE tasks
+       SET assigned_to_code = ?, assigned_to_name = ?, reassigned_from_code = ?, reassigned_reason = ?,
+           is_remote_task = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        newEmp.emp_code,
+        newEmp.name,
+        prevCode,
+        reason,
+        Number(newEmp.is_remote) === 1 || newEmp.work_mode === 'online' ? 1 : task.is_remote_task,
+        nowIso,
+        taskId
+      ]
+    );
+
+    await createNotification({
+      employeeCode: newEmp.emp_code,
+      type: 'task_reassigned',
+      title: `Task Reassigned to You: ${task.title}`,
+      message: `Reassigned from ${prevCode} by ${req.user.username}. Reason: ${reason}`,
+      severity: 'info'
+    });
+    if (prevCode && prevCode !== newEmp.emp_code) {
+      await createNotification({
+        employeeCode: prevCode,
+        type: 'task_reassigned_away',
+        title: `Task Reassigned: ${task.title}`,
+        message: `Task ${task.task_code} was reassigned to ${newEmp.name} (${newEmp.emp_code}).`,
+        severity: 'info'
+      });
+    }
+
+    await logAudit({
+      req,
+      action: 'TASK_REASSIGNED',
+      entityType: 'task',
+      entityId: taskId,
+      details: { from: prevCode, to: newEmp.emp_code, reason }
+    });
+    broadcastSyncEvent('tasks_updated', { taskId });
+
+    const updated = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    res.json({ task: hydrateTask(updated) });
+  } catch (err) {
+    console.error('[Reassign Task Error]', err);
+    res.status(500).json({ error: 'Failed to reassign task.' });
+  }
+});
+
+router.post('/:id/submit', authenticate, async (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const task = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    if (!task) return res.status(404).json({ error: 'Task not found.' });
+
+    if (isEmployeeRole(req.user.role) && task.assigned_to_code !== req.user.employee_code) {
+      return res.status(403).json({ error: 'You can only submit your own assigned tasks.' });
+    }
+    if (task.status === 'approved') {
+      return res.status(409).json({ error: 'This task is already approved. Duplicate submissions are blocked.' });
+    }
+
+    const deliverableSummary = String(req.body.deliverable_summary || '').trim();
+    const submissionNotes = String(req.body.submission_notes || '').trim();
+    const fileName = String(req.body.file_name || '').trim();
+    const fileMime = String(req.body.file_mime || 'application/octet-stream').trim();
+    const fileContentBase64 = req.body.file_content_base64 ? String(req.body.file_content_base64) : '';
+    const declaredAiPct = Math.max(0, Math.min(100, Number(req.body.declared_ai_pct ?? 0)));
+    const aiToolsUsed = String(req.body.ai_tools_used || '').trim();
+    const workProcessLog = String(req.body.work_process_log || '').trim();
+    const gitCommitRefs = String(req.body.git_commit_refs || '').trim();
+    const editHistorySummary = String(req.body.edit_history_summary || '').trim();
+    const githubPrUrl = String(req.body.github_pr_url || '').trim();
+    const timeSpentMinutes = Math.max(0, Number(req.body.time_spent_minutes ?? task.time_spent_minutes ?? 30));
+
+    if (!deliverableSummary && !fileName && !githubPrUrl) {
+      return res.status(400).json({ error: 'Provide a deliverable summary, file upload, or GitHub PR link.' });
+    }
+    if (fileContentBase64 && decodeBase64Size(fileContentBase64) > MAX_UPLOAD_BYTES) {
+      return res.status(400).json({ error: 'Deliverable file exceeds maximum size of 2.5 MB.' });
+    }
+
+    const hashSource = fileContentBase64 || `${deliverableSummary}|${submissionNotes}|${gitCommitRefs}`;
+    const fileHash = sha256Hex(hashSource);
+    const fileSizeBytes = fileContentBase64 ? decodeBase64Size(fileContentBase64) : Buffer.byteLength(deliverableSummary, 'utf8');
+    const fileTextPreview = extractTextPreview(fileName, fileContentBase64);
+    const nowIso = new Date().toISOString();
+
+    const [priorSubs, sameHashMatches] = await Promise.all([
+      all('SELECT id, version_number, file_hash, submitted_at FROM task_submissions WHERE task_id = ? ORDER BY version_number DESC', [taskId]),
+      all('SELECT id, task_id, employee_code FROM task_submissions WHERE file_hash = ? AND file_hash != ?', [fileHash, ''])
+    ]);
+
+    // Prevent rapid duplicate identical submissions on the same task
+    if (priorSubs.length && priorSubs[0].file_hash === fileHash && (Date.now() - Date.parse(priorSubs[0].submitted_at || 0)) < 15000) {
+      return res.status(409).json({ error: 'Duplicate submission detected for the same content.' });
+    }
+
+    const versionNumber = priorSubs.length ? Number(priorSubs[0].version_number) + 1 : 1;
+
+    const subIns = await insert(
+      `INSERT INTO task_submissions (
+        task_id, employee_code, version_number, submission_notes, deliverable_summary,
+        file_name, file_mime, file_size_bytes, file_hash, file_content_base64, file_text_preview,
+        declared_ai_pct, ai_tools_used, work_process_log, git_commit_refs, edit_history_summary,
+        github_pr_url, time_spent_minutes, submitted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        taskId, task.assigned_to_code, versionNumber, submissionNotes, deliverableSummary,
+        fileName, fileMime, fileSizeBytes, fileHash, fileContentBase64 || null, fileTextPreview,
+        declaredAiPct, aiToolsUsed, workProcessLog, gitCommitRefs, editHistorySummary,
+        githubPrUrl, timeSpentMinutes, nowIso
+      ]
+    );
+    const submissionId = subIns.id;
+
+    // Mirror uploaded deliverable into Company Document Management
+    if (fileName && fileContentBase64) {
+      await insert(
+        `INSERT INTO company_documents (
+          title, category, department, project_id, task_id, employee_code, uploaded_by,
+          access_level, file_name, file_mime, file_size_bytes, file_content_base64
+        ) VALUES (?, 'deliverable', ?, ?, ?, ?, ?, 'team', ?, ?, ?, ?)`,
+        [
+          `${task.title} (v${versionNumber})`,
+          task.department,
+          task.project_id || null,
+          taskId,
+          task.assigned_to_code,
+          req.user.username,
+          fileName,
+          fileMime,
+          fileSizeBytes,
+          fileContentBase64
+        ]
+      );
+    }
+
+    const evaluation = evaluateTaskSubmission({
+      task,
+      submission: {
+        file_name: fileName,
+        file_size_bytes: fileSizeBytes,
+        file_hash: fileHash,
+        file_text_preview: fileTextPreview,
+        deliverable_summary: deliverableSummary,
+        submission_notes: submissionNotes,
+        declared_ai_pct: declaredAiPct,
+        ai_tools_used: aiToolsUsed,
+        work_process_log: workProcessLog,
+        git_commit_refs: gitCommitRefs,
+        edit_history_summary: editHistorySummary,
+        github_pr_url: githubPrUrl,
+        submitted_at: nowIso
+      },
+      sameHashMatches,
+      priorSubmissions: priorSubs
+    });
+
+    const verifIns = await insert(
+      `INSERT INTO ai_verifications (
+        task_id, submission_id, employee_code, status, total_score, completion_score,
+        accuracy_score, quality_score, originality_score, instruction_score, timeliness_score,
+        declared_ai_pct, estimated_ai_signal_pct, human_contribution_pct, policy_compliant,
+        ai_flag_triggered, confidence_note, evidence_checked_json, completed_requirements_json,
+        missing_requirements_json, mistakes_found_json, suggestions_json, manager_decision
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      [
+        taskId, submissionId, task.assigned_to_code, evaluation.status, evaluation.total_score,
+        evaluation.completion_score, evaluation.accuracy_score, evaluation.quality_score,
+        evaluation.originality_score, evaluation.instruction_score, evaluation.timeliness_score,
+        evaluation.declared_ai_pct, evaluation.estimated_ai_signal_pct, evaluation.human_contribution_pct,
+        evaluation.policy_compliant, evaluation.ai_flag_triggered, evaluation.confidence_note,
+        JSON.stringify(evaluation.evidence_checked), JSON.stringify(evaluation.completed_requirements),
+        JSON.stringify(evaluation.missing_requirements), JSON.stringify(evaluation.mistakes_found),
+        JSON.stringify(evaluation.suggestions)
+      ]
+    );
+
+    const newTaskStatus = evaluation.ai_flag_triggered ? 'flagged' : 'under_review';
+    const isDelayed = evaluation.is_delayed ? 1 : Number(task.is_delayed || 0);
+    await run(
+      `UPDATE tasks
+       SET status = ?, progress_pct = 100, time_spent_minutes = ?, actual_completed_at = ?,
+           is_delayed = ?, latest_score = ?, latest_ai_status = ?, updated_at = ?
+       WHERE id = ?`,
+      [newTaskStatus, timeSpentMinutes, nowIso, isDelayed, evaluation.total_score, evaluation.status, nowIso, taskId]
+    );
+
+    await recalculateEmployeeScores(task.assigned_to_code);
+
+    // Notify Employee
+    if (evaluation.ai_flag_triggered) {
+      await createNotification({
+        employeeCode: task.assigned_to_code,
+        type: 'ai_usage_warning',
+        title: `AI Policy Review Flagged: ${task.title}`,
+        message: `Submission v${versionNumber} scored ${evaluation.total_score}/100 and was flagged for >30% AI signal or missing process trail (Human: ${evaluation.human_contribution_pct}%). Please attach version/commit evidence or await Manager review.`,
+        severity: 'warning'
+      });
+    } else {
+      await createNotification({
+        employeeCode: task.assigned_to_code,
+        type: 'submission_verified',
+        title: `Submission Received & AI Verified: ${task.title}`,
+        message: `Submission v${versionNumber} verified cleanly (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%). Awaiting Manager approval.`,
+        severity: 'success'
+      });
+    }
+
+    // Notify Managers / Admins
+    await createNotification({
+      targetRole: 'manager',
+      employeeCode: task.assigned_to_code,
+      type: evaluation.ai_flag_triggered ? 'ai_usage_flagged' : 'task_awaiting_review',
+      title: evaluation.ai_flag_triggered
+        ? `AI Policy Flag (>30% AI): ${task.assigned_to_name}`
+        : `Task Submitted for Review: ${task.assigned_to_name}`,
+      message: `${task.assigned_to_name} submitted "${task.title}" v${versionNumber} • Score ${evaluation.total_score}/100 • AI Signal ${evaluation.estimated_ai_signal_pct}%.`,
+      severity: evaluation.ai_flag_triggered ? 'danger' : 'info'
+    });
+
+    await logAudit({
+      req,
+      action: 'TASK_SUBMITTED_AND_VERIFIED',
+      entityType: 'task',
+      entityId: taskId,
+      details: {
+        versionNumber,
+        score: evaluation.total_score,
+        aiStatus: evaluation.status,
+        declaredAiPct,
+        flagged: Boolean(evaluation.ai_flag_triggered)
+      }
+    });
+    broadcastSyncEvent('tasks_updated', { taskId });
+
+    const [updatedTask, verification] = await Promise.all([
+      get('SELECT * FROM tasks WHERE id = ?', [taskId]),
+      get('SELECT * FROM ai_verifications WHERE id = ?', [verifIns.id])
+    ]);
+
+    res.status(201).json({
+      task: hydrateTask(updatedTask),
+      submission_id: submissionId,
+      verification: hydrateVerification(verification)
+    });
+  } catch (err) {
+    console.error('[Submit Task Error]', err);
+    res.status(500).json({ error: 'Failed to submit task deliverable.' });
+  }
+});
+
+router.patch('/:id/review', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const taskId = Number(req.params.id);
+    const decision = String(req.body.decision || '').trim();
+    const feedback = String(req.body.feedback || '').trim();
+    const overrideReason = String(req.body.override_reason || '').trim();
+    const overrideScore = req.body.override_score !== undefined && req.body.override_score !== '' && req.body.override_score !== null
+      ? Math.max(0, Math.min(100, Number(req.body.override_score)))
+      : null;
+
+    if (!['approved', 'rejected', 'needs_revision', 'override_approved'].includes(decision)) {
+      return res.status(400).json({ error: 'Invalid review decision.' });
+    }
+
+    const task = await get('SELECT * FROM tasks WHERE id = ?', [taskId]);
+    if (!task) return res.status(404).json({ error: 'Task not found.' });
+
+    const latestVerif = await get('SELECT * FROM ai_verifications WHERE task_id = ? ORDER BY id DESC LIMIT 1', [taskId]);
+    if ((decision === 'override_approved' || (latestVerif && Number(latestVerif.ai_flag_triggered) === 1 && decision === 'approved')) && !overrideReason && !feedback) {
+      return res.status(400).json({ error: 'Provide a review reason when overriding an AI decision.' });
+    }
+
+    const finalTaskStatus = decision === 'override_approved' ? 'approved' : decision;
+    const finalScore = overrideScore !== null ? overrideScore : (latestVerif ? Number(latestVerif.total_score) : task.latest_score);
+    const nowIso = new Date().toISOString();
+
+    if (latestVerif) {
+      await run(
+        `UPDATE ai_verifications
+         SET manager_decision = ?, manager_feedback = ?, override_reason = ?, reviewed_by = ?, reviewed_at = ?,
+             total_score = COALESCE(?, total_score)
+         WHERE id = ?`,
+        [decision, feedback, overrideReason, req.user.username, nowIso, overrideScore, latestVerif.id]
+      );
+    }
+
+    await run(
+      'UPDATE tasks SET status = ?, latest_score = COALESCE(?, latest_score), updated_at = ? WHERE id = ?',
+      [finalTaskStatus, finalScore, nowIso, taskId]
+    );
+
+    await recalculateEmployeeScores(task.assigned_to_code);
+
+    await createNotification({
+      employeeCode: task.assigned_to_code,
+      type: `task_${finalTaskStatus}`,
+      title: `Task ${finalTaskStatus.replace('_', ' ').toUpperCase()}: ${task.title}`,
+      message: `Reviewed by ${req.user.name || req.user.username}.${feedback ? ` Feedback: ${feedback}` : ''}${overrideReason ? ` Override Note: ${overrideReason}` : ''}`,
+      severity: finalTaskStatus === 'approved' ? 'success' : 'warning'
+    });
+
+    if (finalScore !== null && finalScore < 65) {
+      await createNotification({
+        targetRole: 'manager',
+        employeeCode: task.assigned_to_code,
+        type: 'low_task_performance',
+        title: `Low Task Performance Alert: ${task.assigned_to_name}`,
+        message: `${task.assigned_to_name} scored ${finalScore}/100 on "${task.title}". Consider AI learning recommendations.`,
+        severity: 'warning'
+      });
+    }
+
+    await logAudit({
+      req,
+      action: decision === 'override_approved' ? 'AI_DECISION_OVERRIDDEN' : 'TASK_REVIEWED',
+      entityType: 'task',
+      entityId: taskId,
+      details: { decision, finalTaskStatus, finalScore, feedback, overrideReason }
+    });
+    broadcastSyncEvent('tasks_updated', { taskId });
+
+    const [updatedTask, updatedVerif] = await Promise.all([
+      get('SELECT * FROM tasks WHERE id = ?', [taskId]),
+      latestVerif ? get('SELECT * FROM ai_verifications WHERE id = ?', [latestVerif.id]) : null
+    ]);
+
+    res.json({
+      task: hydrateTask(updatedTask),
+      verification: hydrateVerification(updatedVerif)
+    });
+  } catch (err) {
+    console.error('[Review Task Error]', err);
+    res.status(500).json({ error: 'Failed to submit review decision.' });
+  }
+});
+
+module.exports = router;

@@ -211,6 +211,132 @@ async function createSchema() {
       created_at TEXT NOT NULL DEFAULT ${tsDefault}
     );
 
+    CREATE TABLE IF NOT EXISTS projects (
+      id ${idCol},
+      name TEXT NOT NULL,
+      code TEXT NOT NULL UNIQUE,
+      department TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      start_date TEXT DEFAULT NULL,
+      target_date TEXT DEFAULT NULL,
+      milestones_json TEXT NOT NULL DEFAULT '[]',
+      member_codes_json TEXT NOT NULL DEFAULT '[]',
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault},
+      updated_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id ${idCol},
+      task_code TEXT NOT NULL UNIQUE,
+      project_id INTEGER DEFAULT NULL,
+      department TEXT NOT NULL,
+      required_skill TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      instructions TEXT NOT NULL DEFAULT '',
+      expected_output TEXT NOT NULL DEFAULT '',
+      evaluation_criteria_json TEXT NOT NULL DEFAULT '[]',
+      reference_file_name TEXT NOT NULL DEFAULT '',
+      reference_file_data TEXT DEFAULT NULL,
+      priority TEXT NOT NULL DEFAULT 'medium',
+      assigned_to_code TEXT NOT NULL,
+      assigned_to_name TEXT NOT NULL DEFAULT '',
+      assigned_by TEXT NOT NULL,
+      assigned_at TEXT NOT NULL,
+      expected_hours REAL NOT NULL DEFAULT 4,
+      deadline_at TEXT NOT NULL,
+      progress_pct INTEGER NOT NULL DEFAULT 0,
+      time_spent_minutes INTEGER NOT NULL DEFAULT 0,
+      actual_completed_at TEXT DEFAULT NULL,
+      is_delayed INTEGER NOT NULL DEFAULT 0,
+      delay_reason TEXT NOT NULL DEFAULT '',
+      is_remote_task INTEGER NOT NULL DEFAULT 0,
+      github_repo_url TEXT NOT NULL DEFAULT '',
+      milestone_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      latest_score INTEGER DEFAULT NULL,
+      latest_ai_status TEXT NOT NULL DEFAULT 'not_submitted',
+      reassigned_from_code TEXT DEFAULT NULL,
+      reassigned_reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT ${tsDefault},
+      updated_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
+    CREATE TABLE IF NOT EXISTS task_submissions (
+      id ${idCol},
+      task_id INTEGER NOT NULL,
+      employee_code TEXT NOT NULL,
+      version_number INTEGER NOT NULL DEFAULT 1,
+      submission_notes TEXT NOT NULL DEFAULT '',
+      deliverable_summary TEXT NOT NULL DEFAULT '',
+      file_name TEXT NOT NULL DEFAULT '',
+      file_mime TEXT NOT NULL DEFAULT '',
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      file_hash TEXT NOT NULL DEFAULT '',
+      file_content_base64 TEXT DEFAULT NULL,
+      file_text_preview TEXT NOT NULL DEFAULT '',
+      declared_ai_pct REAL NOT NULL DEFAULT 0,
+      ai_tools_used TEXT NOT NULL DEFAULT '',
+      work_process_log TEXT NOT NULL DEFAULT '',
+      git_commit_refs TEXT NOT NULL DEFAULT '',
+      edit_history_summary TEXT NOT NULL DEFAULT '',
+      github_pr_url TEXT NOT NULL DEFAULT '',
+      time_spent_minutes INTEGER NOT NULL DEFAULT 0,
+      submitted_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_verifications (
+      id ${idCol},
+      task_id INTEGER NOT NULL,
+      submission_id INTEGER NOT NULL,
+      employee_code TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'processing',
+      total_score INTEGER NOT NULL DEFAULT 0,
+      completion_score INTEGER NOT NULL DEFAULT 0,
+      accuracy_score INTEGER NOT NULL DEFAULT 0,
+      quality_score INTEGER NOT NULL DEFAULT 0,
+      originality_score INTEGER NOT NULL DEFAULT 0,
+      instruction_score INTEGER NOT NULL DEFAULT 0,
+      timeliness_score INTEGER NOT NULL DEFAULT 0,
+      declared_ai_pct REAL NOT NULL DEFAULT 0,
+      estimated_ai_signal_pct REAL NOT NULL DEFAULT 0,
+      human_contribution_pct REAL NOT NULL DEFAULT 100,
+      policy_compliant INTEGER NOT NULL DEFAULT 1,
+      ai_flag_triggered INTEGER NOT NULL DEFAULT 0,
+      confidence_note TEXT NOT NULL DEFAULT '',
+      evidence_checked_json TEXT NOT NULL DEFAULT '[]',
+      completed_requirements_json TEXT NOT NULL DEFAULT '[]',
+      missing_requirements_json TEXT NOT NULL DEFAULT '[]',
+      mistakes_found_json TEXT NOT NULL DEFAULT '[]',
+      suggestions_json TEXT NOT NULL DEFAULT '[]',
+      manager_decision TEXT NOT NULL DEFAULT 'pending',
+      manager_feedback TEXT NOT NULL DEFAULT '',
+      override_reason TEXT NOT NULL DEFAULT '',
+      reviewed_by TEXT DEFAULT NULL,
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
+    CREATE TABLE IF NOT EXISTS company_documents (
+      id ${idCol},
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'deliverable',
+      department TEXT NOT NULL DEFAULT 'General',
+      project_id INTEGER DEFAULT NULL,
+      task_id INTEGER DEFAULT NULL,
+      employee_code TEXT DEFAULT NULL,
+      uploaded_by TEXT NOT NULL,
+      access_level TEXT NOT NULL DEFAULT 'team',
+      file_name TEXT NOT NULL,
+      file_mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      file_content_base64 TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
     CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(date);
     CREATE INDEX IF NOT EXISTS idx_attendance_emp_date ON attendance(employee_code, date);
     CREATE INDEX IF NOT EXISTS idx_safety_date ON safety_verifications(verification_date);
@@ -220,6 +346,11 @@ async function createSchema() {
     CREATE INDEX IF NOT EXISTS idx_notifications_role ON notifications(target_role, is_read);
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_tasks_emp ON tasks(assigned_to_code, status);
+    CREATE INDEX IF NOT EXISTS idx_tasks_proj ON tasks(project_id);
+    CREATE INDEX IF NOT EXISTS idx_submissions_task ON task_submissions(task_id, employee_code);
+    CREATE INDEX IF NOT EXISTS idx_verifications_task ON ai_verifications(task_id, employee_code);
+    CREATE INDEX IF NOT EXISTS idx_docs_emp_dept ON company_documents(department, employee_code);
   `);
 
   // Safe incremental column migrations for existing databases
@@ -256,6 +387,12 @@ async function createSchema() {
   await ensureColumn('penalties', 'tier_action', "TEXT NOT NULL DEFAULT 'pending_review'");
   await ensureColumn('penalties', 'whatsapp_dispatched', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('penalties', 'whatsapp_message', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn('employees', 'skills_json', "TEXT NOT NULL DEFAULT '[]'");
+  await ensureColumn('employees', 'experience_years', 'REAL NOT NULL DEFAULT 1');
+  await ensureColumn('employees', 'primary_skill', "TEXT NOT NULL DEFAULT 'General'");
+  await ensureColumn('employees', 'is_remote', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('employees', 'performance_score', 'REAL NOT NULL DEFAULT 100');
+  await ensureColumn('employees', 'ai_trust_score', 'REAL NOT NULL DEFAULT 100');
 }
 
 module.exports = { createSchema };

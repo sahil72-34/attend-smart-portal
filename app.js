@@ -16,6 +16,9 @@ const safetyRoutes = require('./routes/safety');
 const penaltyRoutes = require('./routes/penalties');
 const reportRoutes = require('./routes/reports');
 const { router: adminRoutes } = require('./routes/admin');
+const projectRoutes = require('./routes/projects');
+const taskRoutes = require('./routes/tasks');
+const documentRoutes = require('./routes/documents');
 
 const app = express();
 
@@ -41,7 +44,7 @@ app.use(
 );
 app.use(compression());
 app.use(cookieParser());
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 let initPromise = null;
@@ -84,6 +87,9 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/safety', safetyRoutes);
 app.use('/api/penalties', penaltyRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/projects', projectRoutes);
+app.use('/api/tasks', taskRoutes);
+app.use('/api/documents', documentRoutes);
 app.use('/api', adminRoutes);
 
 // Explicitly serve allowed frontend assets only (never expose server/db/config files)
@@ -92,6 +98,7 @@ const ALLOWED_ROOT_FILES = new Set([
   'index.html',
   'style.css',
   'script.js',
+  'ai-workspace.js',
   'manifest.json',
   'sw.js'
 ]);

@@ -120,12 +120,48 @@ async function runAttendanceAutomation(actor = 'auto-scheduler', { passive = fal
     }
   }
 
+  let delayedTasksFlagged = 0;
+
+  // Smart Task Time Monitoring: flag overdue active tasks once and alert Employee + Manager (never auto-reject quality work)
+  try {
+    const overdueTasks = await all(
+      `SELECT id, task_code, title, assigned_to_code, assigned_to_name, deadline_at
+       FROM tasks
+       WHERE is_delayed = 0 AND actual_completed_at IS NULL AND status IN ('pending', 'in_progress', 'needs_revision')`
+    );
+    for (const t of overdueTasks) {
+      const deadlineMs = Date.parse(t.deadline_at || '');
+      if (Number.isFinite(deadlineMs) && nowMs > deadlineMs) {
+        await run('UPDATE tasks SET is_delayed = 1, updated_at = ? WHERE id = ?', [nowIso, t.id]);
+        await createNotification({
+          employeeCode: t.assigned_to_code,
+          type: 'task_delayed',
+          title: `Task Overdue: ${t.title}`,
+          message: `Task ${t.task_code} passed its deadline. Update progress or add a delay reason — good quality deliverables remain eligible for full review.`,
+          severity: 'warning'
+        });
+        await createNotification({
+          targetRole: 'manager',
+          employeeCode: t.assigned_to_code,
+          type: 'task_delayed_alert',
+          title: `Manager Alert: Overdue Task (${t.assigned_to_name})`,
+          message: `${t.assigned_to_name} (${t.assigned_to_code}) has not yet submitted "${t.title}" past its deadline.`,
+          severity: 'warning'
+        });
+        delayedTasksFlagged++;
+      }
+    }
+  } catch (err) {
+    console.warn('[Overdue Task Check Warn]', err.message);
+  }
+
   return {
     date: nowParts.dateStr,
     weekday,
     isWorkingDay: true,
     autoMarkedAbsent,
-    autoCheckedOut
+    autoCheckedOut,
+    delayedTasksFlagged
   };
 }
 
