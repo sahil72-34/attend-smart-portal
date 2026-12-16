@@ -1448,6 +1448,16 @@ tr.att-mobile-card.row-loc-alert {
 [data-theme="light"] .gps-ORANGE { color: #c2410c; }
 [data-theme="light"] .gps-GREY { color: #475569; }
 
+.nav-more-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  margin-left: 10px;
+}
+.nav-more-group.hidden { display: none !important; }
+
 .upload-progress-wrap {
   width: 100%;
   height: 10px;

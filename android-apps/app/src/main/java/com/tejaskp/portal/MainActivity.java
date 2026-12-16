@@ -216,7 +216,6 @@ public class MainActivity extends Activity {
                 "    ||('" + appRole + "'==='admin'&&(r==='admin'||r==='super_admin'||r==='hr'))" +
                 "    ||('" + appRole + "'==='manager'&&(r==='manager'||r==='admin'||r==='super_admin'||r==='hr'));" +
                 "  if(!ok && typeof logout==='function'){alert('Please use the matching TEJASKP ' + r + ' app.');logout();return;}" +
-                "  if(state.activeTab==='dashboardTab' && typeof switchTab==='function'){switchTab('" + defaultTab + "');}" +
                 "}" +
                 "}catch(e){}})();";
         webView.evaluateJavascript(js, null);

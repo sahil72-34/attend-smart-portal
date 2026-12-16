@@ -1,11 +1,11 @@
-const CACHE_NAME = 'attendx-pro-v27';
+const CACHE_NAME = 'attendx-pro-v29';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/style.css?v=27',
-  '/script.js?v=27',
-  '/ai-workspace.js?v=27',
-  '/gps-portal.js?v=27',
+  '/style.css?v=29',
+  '/script.js?v=29',
+  '/ai-workspace.js?v=29',
+  '/gps-portal.js?v=29',
   '/manifest.json?v=22',
   '/icons/company-logo.jpg?v=17',
   '/icons/tejaskp-180.png',

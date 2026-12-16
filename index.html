@@ -28,10 +28,10 @@
   <!-- Leaflet for Interactive Home & Admin GPS Maps -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="style.css?v=27" />
-  <script defer src="script.js?v=27"></script>
-  <script defer src="ai-workspace.js?v=27"></script>
-  <script defer src="gps-portal.js?v=27"></script>
+  <link rel="stylesheet" href="style.css?v=29" />
+  <script defer src="script.js?v=29"></script>
+  <script defer src="ai-workspace.js?v=29"></script>
+  <script defer src="gps-portal.js?v=29"></script>
 </head>
 <body>
 
@@ -116,30 +116,6 @@
             <i class="fa-solid fa-gauge-high"></i>
             <span>Overview</span>
           </button>
-          <button class="nav-btn" data-tab="aiTasksTab" data-roles="super_admin,admin,manager,hr">
-            <i class="fa-solid fa-brain"></i>
-            <span>AI Task &amp; Projects</span>
-          </button>
-          <button class="nav-btn" data-tab="myWorkTab" data-roles="employee,remote_employee,super_admin,admin,manager,hr">
-            <i class="fa-solid fa-briefcase"></i>
-            <span>My Work &amp; AI</span>
-          </button>
-          <button class="nav-btn" data-tab="remoteHubTab" data-roles="super_admin,admin,manager,hr,remote_employee">
-            <i class="fa-solid fa-laptop-code"></i>
-            <span>Remote Digital Hub</span>
-          </button>
-          <button class="nav-btn" data-tab="gpsAttendanceTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
-            <i class="fa-solid fa-location-crosshairs"></i>
-            <span>Remote GPS &amp; Leave</span>
-          </button>
-          <button class="nav-btn" data-tab="adminGpsTab" data-roles="super_admin,admin,manager,hr">
-            <i class="fa-solid fa-map-location-dot"></i>
-            <span>Admin GPS Map</span>
-          </button>
-          <button class="nav-btn" data-tab="documentsTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
-            <i class="fa-solid fa-folder-open"></i>
-            <span>Company Docs</span>
-          </button>
           <button class="nav-btn" data-tab="markTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
             <i class="fa-solid fa-calendar-check"></i>
             <span>Smart Attendance</span>
@@ -164,6 +140,43 @@
             <i class="fa-solid fa-sliders"></i>
             <span>Settings &amp; Automation</span>
           </button>
+
+          <button type="button" id="sidebarMoreFeaturesBtn" class="nav-btn" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+            <i class="fa-solid fa-layer-group"></i>
+            <span>More Option (Work &amp; GPS)</span>
+            <i id="sidebarMoreChevron" class="fa-solid fa-chevron-down" style="margin-left:auto;font-size:11px;"></i>
+          </button>
+
+          <div id="sidebarMoreGroup" class="nav-more-group hidden">
+            <button class="nav-btn" data-tab="aiTasksTab" data-roles="super_admin,admin,manager,hr">
+              <i class="fa-solid fa-brain"></i>
+              <span>Work &amp; Task Details</span>
+            </button>
+            <button class="nav-btn" data-tab="myWorkTab" data-roles="employee,remote_employee,super_admin,admin,manager,hr">
+              <i class="fa-solid fa-briefcase"></i>
+              <span>My Work &amp; AI</span>
+            </button>
+            <button class="nav-btn" data-tab="remoteHubTab" data-roles="super_admin,admin,manager,hr,remote_employee">
+              <i class="fa-solid fa-laptop-code"></i>
+              <span>Remote Digital Hub</span>
+            </button>
+            <button class="nav-btn" data-tab="gpsAttendanceTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+              <i class="fa-solid fa-location-crosshairs"></i>
+              <span>Remote GPS &amp; Leave</span>
+            </button>
+            <button class="nav-btn" data-tab="adminGpsTab" data-roles="super_admin,admin,manager,hr">
+              <i class="fa-solid fa-map-location-dot"></i>
+              <span>Admin GPS Map</span>
+            </button>
+            <button class="nav-btn" data-tab="documentsTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+              <i class="fa-solid fa-folder-open"></i>
+              <span>Company Docs</span>
+            </button>
+            <button id="openAndroidAppsBtn" class="nav-btn" type="button" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+              <i class="fa-brands fa-android"></i>
+              <span>Android APKs (3 Apps)</span>
+            </button>
+          </div>
         </nav>
       </div>
 
@@ -176,9 +189,6 @@
           </div>
         </div>
         <div class="sidebar-footer-actions">
-          <button id="openAndroidAppsBtn" class="export-btn" type="button">
-            <i class="fa-brands fa-android"></i> Android APKs (3 Apps)
-          </button>
           <button id="installPwaBtn" class="export-btn" type="button">
             <i class="fa-solid fa-mobile-screen-button"></i> Download / Install App
           </button>
@@ -1812,11 +1822,10 @@
         </div>
         <div class="app-footer-links">
           <button type="button" class="footer-link-btn" data-footer-tab="dashboardTab">Overview</button>
-          <button type="button" class="footer-link-btn" data-footer-tab="gpsAttendanceTab">Remote GPS</button>
-          <button type="button" class="footer-link-btn" data-footer-tab="aiTasksTab">AI Tasks</button>
-          <button type="button" class="footer-link-btn" data-footer-tab="myWorkTab">My Work</button>
           <button type="button" class="footer-link-btn" data-footer-tab="markTab">Attendance</button>
-          <button type="button" class="footer-link-btn" data-footer-tab="documentsTab">Docs</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="safetyTab">Vehicles</button>
+          <button type="button" class="footer-link-btn" data-footer-tab="penaltiesTab">Penalties</button>
+          <button type="button" class="footer-link-btn" id="footerMoreBtn"><i class="fa-solid fa-layer-group"></i> More</button>
           <button type="button" class="footer-link-btn" id="footerInstallAppBtn"><i class="fa-solid fa-download"></i> App</button>
         </div>
       </footer>
@@ -1829,25 +1838,17 @@
         <i class="fa-solid fa-gauge-high"></i>
         <span>Home</span>
       </button>
-      <button type="button" class="mbn-btn" data-tab="aiTasksTab" data-roles="super_admin,admin,manager,hr">
-        <i class="fa-solid fa-brain"></i>
-        <span>AI Tasks</span>
-      </button>
-      <button type="button" class="mbn-btn" data-tab="myWorkTab" data-roles="employee,remote_employee">
-        <i class="fa-solid fa-briefcase"></i>
-        <span>My Work</span>
-      </button>
       <button type="button" class="mbn-btn" data-tab="markTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
         <i class="fa-solid fa-calendar-check"></i>
         <span>Attend</span>
       </button>
-      <button type="button" class="mbn-btn" data-tab="safetyTab" data-roles="guard">
+      <button type="button" class="mbn-btn" data-tab="safetyTab" data-roles="super_admin,admin,manager,hr,guard,employee,remote_employee">
         <i class="fa-solid fa-helmet-safety"></i>
         <span>Safety</span>
       </button>
-      <button type="button" class="mbn-btn" data-tab="documentsTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
-        <i class="fa-solid fa-folder-open"></i>
-        <span>Docs</span>
+      <button type="button" class="mbn-btn" data-tab="penaltiesTab" data-roles="super_admin,admin,manager,hr,employee,remote_employee">
+        <i class="fa-solid fa-gavel"></i>
+        <span>Penalties</span>
       </button>
       <button type="button" class="mbn-btn" id="mobileMoreBtn" data-roles="super_admin,admin,manager,hr,employee,remote_employee,guard">
         <i class="fa-solid fa-bars"></i>

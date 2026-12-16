@@ -181,7 +181,9 @@ async function runAttendanceAutomation(actor = 'auto-scheduler', { passive = fal
 
   let autoTasksDispatched = 0;
   try {
-    autoTasksDispatched = await dispatchAutoTaskRules(nowParts.dateStr, now);
+    const startMin = parseHHMMToMinutes(settings.office_start_time || '10:45');
+    const allowFallback = Boolean(Number(settings.auto_fallback_task_enabled ?? 1)) && nowParts.minutesOfDay >= (startMin + 15);
+    autoTasksDispatched = await dispatchAutoTaskRules(nowParts.dateStr, now, null, { includeFallback: allowFallback });
   } catch (err) {
     console.warn('[Auto Task Rule Warn]', err.message);
   }
@@ -197,13 +199,12 @@ async function runAttendanceAutomation(actor = 'auto-scheduler', { passive = fal
   };
 }
 
-async function dispatchAutoTaskRules(todayStr, now = new Date(), specificRuleId = null) {
+async function dispatchAutoTaskRules(todayStr, now = new Date(), specificRuleId = null, { includeFallback = false } = {}) {
   const rules = specificRuleId
     ? await all('SELECT * FROM auto_task_rules WHERE id = ? AND is_active = 1', [specificRuleId])
     : await all("SELECT * FROM auto_task_rules WHERE is_active = 1 AND (last_dispatched_date IS NULL OR last_dispatched_date != ?)", [todayStr]);
-  if (!rules.length) return 0;
 
-  const allActiveEmps = await all('SELECT emp_code, name, is_remote, work_mode, email, phone FROM employees WHERE is_active = 1');
+  const allActiveEmps = await all('SELECT emp_code, name, department, primary_skill, is_remote, work_mode, email, phone FROM employees WHERE is_active = 1');
   let count = 0;
   const nowIso = now.toISOString();
 
@@ -259,6 +260,60 @@ async function dispatchAutoTaskRules(todayStr, now = new Date(), specificRuleId 
       count++;
     }
     await run('UPDATE auto_task_rules SET last_dispatched_date = ? WHERE id = ?', [todayStr, rule.id]);
+  }
+
+  // If Admin forgot to assign a daily task today, AI automatically creates a skill-matched task for active online/remote employees
+  if (includeFallback && !specificRuleId) {
+    const todaysTasks = await all('SELECT assigned_to_code FROM tasks WHERE assigned_at LIKE ?', [`${todayStr}%`]);
+    const assignedToday = new Set(todaysTasks.map((t) => t.assigned_to_code));
+    const deadlineAt = new Date(now.getTime() + 8 * 3600000).toISOString();
+    const uploadExpiresAt = new Date(now.getTime() + 24 * 3600000).toISOString();
+
+    for (const emp of allActiveEmps) {
+      if (assignedToday.has(emp.emp_code)) continue;
+      if (Number(emp.is_remote) !== 1 && emp.work_mode !== 'online') continue;
+      const skill = emp.primary_skill || emp.department || 'General';
+      const title = `Auto Daily ${skill} Deliverable (${todayStr})`;
+      const taskCode = `FB-${todayStr.replace(/-/g, '')}-${emp.emp_code}`;
+      const existingCode = await get('SELECT id FROM tasks WHERE task_code = ?', [taskCode]);
+      if (existingCode) continue;
+
+      await insert(
+        `INSERT INTO tasks (
+          task_code, project_id, department, required_skill, title, description, instructions,
+          expected_output, evaluation_criteria_json, priority, assigned_to_code, assigned_to_name,
+          assigned_by, assigned_at, expected_hours, deadline_at, upload_window_hours, upload_expires_at,
+          is_upload_locked, progress_pct, time_spent_minutes, is_remote_task, status, latest_ai_status,
+          created_at, updated_at
+        ) VALUES (?, NULL, ?, ?, ?, ?, '', ?, ?, 'medium', ?, ?, 'TEJASKP-AI-AutoScheduler', ?, 8, ?, 24, ?, 0, 0, 0, 1, 'pending', 'not_submitted', ?, ?)`,
+        [
+          taskCode,
+          emp.department || skill,
+          skill,
+          title,
+          `Automatically assigned because no manual daily task was logged yet. Submit your ${skill} progress deliverable within 24h.`,
+          `Completed ${skill} deliverable file + summary notes`,
+          JSON.stringify([skill, 'deliverable', 'summary']),
+          emp.emp_code,
+          emp.name,
+          nowIso,
+          deadlineAt,
+          uploadExpiresAt,
+          nowIso,
+          nowIso
+        ]
+      );
+      await createNotification({
+        employeeCode: emp.emp_code,
+        type: 'task_assigned',
+        title: `Auto AI Daily Task: ${title}`,
+        message: `AI auto-assigned today's ${skill} task (24h upload window).`,
+        severity: 'info',
+        sendEmail: true,
+        recipientEmail: emp.email || ''
+      });
+      count++;
+    }
   }
   return count;
 }

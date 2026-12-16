@@ -395,8 +395,32 @@ if (scrollTopBtn) {
   });
 }
 
-document.querySelectorAll('#sidebarNav .nav-btn, #mobileBottomNav .mbn-btn[data-tab]').forEach((btn) => {
+document.querySelectorAll('#sidebarNav .nav-btn[data-tab], #mobileBottomNav .mbn-btn[data-tab]').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+document.getElementById('sidebarMoreFeaturesBtn')?.addEventListener('click', () => {
+  const grp = document.getElementById('sidebarMoreGroup');
+  const chev = document.getElementById('sidebarMoreChevron');
+  if (!grp) return;
+  const hidden = grp.classList.toggle('hidden');
+  if (chev) chev.className = hidden ? 'fa-solid fa-chevron-down' : 'fa-solid fa-chevron-up';
+});
+document.getElementById('footerMoreBtn')?.addEventListener('click', () => {
+  const role = state.user?.role || '';
+  const items = Array.from(document.querySelectorAll('#sidebarMoreGroup button')).filter((el) => {
+    const roles = (el.dataset.roles || '').split(',');
+    return !roles[0] || roles.includes(role);
+  });
+  openModal('More Features — Work Tasks, AI & GPS', `
+    <div style="display:grid;gap:8px;">
+      ${items.map((el) => {
+        if (el.dataset.tab) {
+          return `<button type="button" class="btn-outline-sm" style="justify-content:flex-start;padding:10px 12px;" onclick="closeModal(); switchTab('${esc(el.dataset.tab)}');">${el.innerHTML}</button>`;
+        }
+        return `<button type="button" class="btn-outline-sm" style="justify-content:flex-start;padding:10px 12px;" onclick="closeModal(); document.getElementById('${esc(el.id)}')?.click();">${el.innerHTML}</button>`;
+      }).join('')}
+    </div>
+  `);
 });
 document.getElementById('mobileMoreBtn')?.addEventListener('click', () => {
   document.getElementById('sidebar').classList.add('open');

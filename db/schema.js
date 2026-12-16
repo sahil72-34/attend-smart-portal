@@ -497,6 +497,7 @@ async function createSchema() {
   await ensureColumn('employees', 'late_task_strikes', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn('office_settings', 'default_task_upload_hours', 'REAL NOT NULL DEFAULT 24');
   await ensureColumn('office_settings', 'max_late_task_chances', 'INTEGER NOT NULL DEFAULT 2');
+  await ensureColumn('office_settings', 'auto_fallback_task_enabled', 'INTEGER NOT NULL DEFAULT 1');
   await ensureColumn('tasks', 'upload_window_hours', 'REAL NOT NULL DEFAULT 24');
   await ensureColumn('tasks', 'upload_expires_at', 'TEXT DEFAULT NULL');
   await ensureColumn('tasks', 'is_upload_locked', 'INTEGER NOT NULL DEFAULT 0');

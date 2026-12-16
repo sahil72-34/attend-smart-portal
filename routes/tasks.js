@@ -636,6 +636,19 @@ router.delete('/auto-rules/:id', authenticate, requireRole('admin', 'super_admin
   }
 });
 
+router.post('/auto-fallback-run', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const settings = await get('SELECT timezone FROM office_settings WHERE id = 1');
+    const now = new Date();
+    const todayStr = getPartsInTimezone(now, settings?.timezone || 'Asia/Kolkata').dateStr;
+    const dispatched = await dispatchAutoTaskRules(todayStr, now, null, { includeFallback: true });
+    res.json({ ok: true, dispatched, date: todayStr });
+  } catch (err) {
+    console.error('[Fallback Auto Assign Error]', err);
+    res.status(500).json({ error: 'Failed to run auto fallback task assignment.' });
+  }
+});
+
 router.get('/:id', authenticate, async (req, res) => {
   try {
     const taskId = Number(req.params.id);
@@ -1172,14 +1185,29 @@ router.post('/:id/submit', authenticate, async (req, res) => {
       priorSubmissions: priorSubs
     });
 
+    // Full AI Automatic Verification & Decision (Admin can always review/override manually afterward)
+    const aiAutoApproved = Boolean(evaluation.policy_compliant && !evaluation.ai_flag_triggered && evaluation.total_score >= 70);
+    const aiNeedsRevision = Boolean(!evaluation.ai_flag_triggered && evaluation.total_score < 70);
+    const managerDecision = evaluation.ai_flag_triggered
+      ? 'pending'
+      : (aiAutoApproved ? 'ai_auto_approved' : 'ai_needs_revision');
+    const managerFeedback = evaluation.ai_flag_triggered
+      ? ''
+      : (aiAutoApproved
+        ? `Auto-verified & approved by TEJASKP AI (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%).`
+        : `AI flagged score below 70 (${evaluation.total_score}/100): ${(evaluation.missing_requirements || []).join('; ') || 'Review criteria & resubmit.'}`);
+    const reviewedBy = evaluation.ai_flag_triggered ? null : 'TEJASKP-AI-Verifier';
+    const reviewedAt = evaluation.ai_flag_triggered ? null : nowIso;
+
     const verifIns = await insert(
       `INSERT INTO ai_verifications (
         task_id, submission_id, employee_code, status, total_score, completion_score,
         accuracy_score, quality_score, originality_score, instruction_score, timeliness_score,
         declared_ai_pct, estimated_ai_signal_pct, human_contribution_pct, policy_compliant,
         ai_flag_triggered, confidence_note, evidence_checked_json, completed_requirements_json,
-        missing_requirements_json, mistakes_found_json, suggestions_json, manager_decision
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+        missing_requirements_json, mistakes_found_json, suggestions_json,
+        manager_decision, manager_feedback, reviewed_by, reviewed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         taskId, submissionId, task.assigned_to_code, evaluation.status, evaluation.total_score,
         evaluation.completion_score, evaluation.accuracy_score, evaluation.quality_score,
@@ -1188,11 +1216,14 @@ router.post('/:id/submit', authenticate, async (req, res) => {
         evaluation.policy_compliant, evaluation.ai_flag_triggered, evaluation.confidence_note,
         JSON.stringify(evaluation.evidence_checked), JSON.stringify(evaluation.completed_requirements),
         JSON.stringify(evaluation.missing_requirements), JSON.stringify(evaluation.mistakes_found),
-        JSON.stringify(evaluation.suggestions)
+        JSON.stringify(evaluation.suggestions),
+        managerDecision, managerFeedback, reviewedBy, reviewedAt
       ]
     );
 
-    const newTaskStatus = evaluation.ai_flag_triggered ? 'flagged' : 'under_review';
+    const newTaskStatus = evaluation.ai_flag_triggered
+      ? 'flagged'
+      : (aiAutoApproved ? 'approved' : (aiNeedsRevision ? 'needs_revision' : 'under_review'));
     const isDelayed = evaluation.is_delayed ? 1 : Number(task.is_delayed || 0);
     await run(
       `UPDATE tasks
@@ -1213,13 +1244,21 @@ router.post('/:id/submit', authenticate, async (req, res) => {
         message: `Submission v${versionNumber} scored ${evaluation.total_score}/100 and was flagged for >30% AI signal or missing process trail (Human: ${evaluation.human_contribution_pct}%). Please attach version/commit evidence or await Manager review.`,
         severity: 'warning'
       });
+    } else if (aiAutoApproved) {
+      await createNotification({
+        employeeCode: task.assigned_to_code,
+        type: 'submission_verified',
+        title: `AI Auto-Approved: ${task.title}`,
+        message: `Submission v${versionNumber} passed all AI checks (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%) and was automatically approved.`,
+        severity: 'success'
+      });
     } else {
       await createNotification({
         employeeCode: task.assigned_to_code,
         type: 'submission_verified',
-        title: `Submission Received & AI Verified: ${task.title}`,
-        message: `Submission v${versionNumber} verified cleanly (${evaluation.total_score}/100, Human: ${evaluation.human_contribution_pct}%). Awaiting Manager approval.`,
-        severity: 'success'
+        title: `AI Checked (${evaluation.total_score}/100) — Revision Suggested: ${task.title}`,
+        message: managerFeedback,
+        severity: 'warning'
       });
     }
 
@@ -1230,7 +1269,7 @@ router.post('/:id/submit', authenticate, async (req, res) => {
       type: evaluation.ai_flag_triggered ? 'ai_usage_flagged' : 'task_awaiting_review',
       title: evaluation.ai_flag_triggered
         ? `AI Policy Flag (>30% AI): ${task.assigned_to_name}`
-        : `Task Submitted for Review: ${task.assigned_to_name}`,
+        : `AI ${aiAutoApproved ? 'Auto-Approved' : 'Checked'}: ${task.assigned_to_name}`,
       message: `${task.assigned_to_name} submitted "${task.title}" v${versionNumber} • Score ${evaluation.total_score}/100 • AI Signal ${evaluation.estimated_ai_signal_pct}%.`,
       severity: evaluation.ai_flag_triggered ? 'danger' : 'info'
     });

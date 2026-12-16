@@ -913,7 +913,8 @@ test('14. AI Smart Company Management end-to-end: employee creation, AI recommen
   assert.equal(subV2.status, 201);
   assert.equal(subV2.data.verification.ai_flag_triggered, false);
   assert.equal(subV2.data.verification.policy_compliant, true);
-  assert.equal(subV2.data.task.status, 'under_review');
+  assert.equal(subV2.data.task.status, 'approved');
+  assert.equal(subV2.data.verification.manager_decision, 'ai_auto_approved');
   assert.ok(subV2.data.verification.total_score >= 70);
 
   // 9. Admin opens employee profile and inspects task, files & skill analysis
