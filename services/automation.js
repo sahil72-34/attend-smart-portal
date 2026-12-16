@@ -179,14 +179,88 @@ async function runAttendanceAutomation(actor = 'auto-scheduler', { passive = fal
     console.warn('[Overdue Task Check Warn]', err.message);
   }
 
+  let autoTasksDispatched = 0;
+  try {
+    autoTasksDispatched = await dispatchAutoTaskRules(nowParts.dateStr, now);
+  } catch (err) {
+    console.warn('[Auto Task Rule Warn]', err.message);
+  }
+
   return {
     date: nowParts.dateStr,
     weekday,
     isWorkingDay: true,
     autoMarkedAbsent,
     autoCheckedOut,
-    delayedTasksFlagged
+    delayedTasksFlagged,
+    autoTasksDispatched
   };
 }
 
-module.exports = { runAttendanceAutomation, getWeekdayShortInTz };
+async function dispatchAutoTaskRules(todayStr, now = new Date(), specificRuleId = null) {
+  const rules = specificRuleId
+    ? await all('SELECT * FROM auto_task_rules WHERE id = ? AND is_active = 1', [specificRuleId])
+    : await all("SELECT * FROM auto_task_rules WHERE is_active = 1 AND (last_dispatched_date IS NULL OR last_dispatched_date != ?)", [todayStr]);
+  if (!rules.length) return 0;
+
+  const allActiveEmps = await all('SELECT emp_code, name, is_remote, work_mode, email, phone FROM employees WHERE is_active = 1');
+  let count = 0;
+  const nowIso = now.toISOString();
+
+  for (const rule of rules) {
+    let targetEmps = [];
+    if (rule.target_mode === 'all_online') {
+      targetEmps = allActiveEmps.filter((e) => Number(e.is_remote) === 1 || e.work_mode === 'online' || e.work_mode === 'both');
+    } else {
+      let codes = [];
+      try { codes = JSON.parse(rule.target_emp_codes_json || '[]'); } catch { codes = []; }
+      const codeSet = new Set(codes.map(String));
+      targetEmps = allActiveEmps.filter((e) => codeSet.has(e.emp_code));
+    }
+
+    const expHrs = Math.max(0.5, Number(rule.expected_hours || 8));
+    const winHrs = Number(rule.upload_window_hours ?? 24);
+    const deadlineAt = new Date(now.getTime() + expHrs * 3600000).toISOString();
+    const uploadExpiresAt = winHrs > 0 ? new Date(now.getTime() + winHrs * 3600000).toISOString() : null;
+
+    for (let i = 0; i < targetEmps.length; i++) {
+      const emp = targetEmps[i];
+      const dupTitle = `${rule.title} (${todayStr})`;
+      const exists = await get(
+        'SELECT id FROM tasks WHERE assigned_to_code = ? AND title = ?',
+        [emp.emp_code, dupTitle]
+      );
+      if (exists) continue;
+
+      const taskCode = `AUTO-${todayStr.replace(/-/g, '').slice(-4)}-${rule.id}-${emp.emp_code}`;
+      await insert(
+        `INSERT INTO tasks (
+          task_code, project_id, department, required_skill, title, description, instructions,
+          expected_output, evaluation_criteria_json, priority, assigned_to_code, assigned_to_name,
+          assigned_by, assigned_at, expected_hours, deadline_at, upload_window_hours, upload_expires_at,
+          is_upload_locked, progress_pct, time_spent_minutes, is_remote_task, status, latest_ai_status,
+          created_at, updated_at
+        ) VALUES (?, NULL, ?, ?, ?, ?, '', ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 1, 'pending', 'not_submitted', ?, ?)`,
+        [
+          taskCode, rule.department, rule.required_skill || rule.department, dupTitle, rule.description,
+          rule.expected_output, rule.priority || 'medium', emp.emp_code, emp.name,
+          `auto-rule:${rule.created_by}`, nowIso, expHrs, deadlineAt, winHrs, uploadExpiresAt, nowIso, nowIso
+        ]
+      );
+      await createNotification({
+        employeeCode: emp.emp_code,
+        type: 'task_assigned',
+        title: `Auto Daily Task: ${dupTitle}`,
+        message: `Automatically assigned to you (${rule.department}). Complete within ${winHrs || 24}h upload window.`,
+        severity: 'info',
+        sendEmail: true,
+        recipientEmail: emp.email || ''
+      });
+      count++;
+    }
+    await run('UPDATE auto_task_rules SET last_dispatched_date = ? WHERE id = ?', [todayStr, rule.id]);
+  }
+  return count;
+}
+
+module.exports = { runAttendanceAutomation, getWeekdayShortInTz, dispatchAutoTaskRules };

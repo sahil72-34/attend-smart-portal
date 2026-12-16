@@ -4,6 +4,8 @@ const { SUPPORTED_DEPARTMENTS } = require('../db/seed');
 const { authenticate, requireRole, isEmployeeRole, isManagerRole } = require('../middleware/auth');
 const { createNotification, broadcastSyncEvent } = require('../services/notifier');
 const { logAudit } = require('../services/audit');
+const { runAttendanceAutomation, dispatchAutoTaskRules } = require('../services/automation');
+const { getPartsInTimezone } = require('../utils/time');
 const {
   sha256Hex,
   extractTextPreview,
@@ -153,6 +155,7 @@ router.get('/recommend', authenticate, requireRole('admin', 'super_admin', 'mana
 
 router.get('/my-dashboard', authenticate, async (req, res) => {
   try {
+    await runAttendanceAutomation('auto-scheduler', { passive: true }).catch(() => {});
     const targetCode = isEmployeeRole(req.user.role)
       ? req.user.employee_code
       : String(req.query.employee_code || req.user.employee_code || '').trim();
@@ -554,6 +557,85 @@ router.get('/', authenticate, async (req, res) => {
   }
 });
 
+router.get('/auto-rules', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (_req, res) => {
+  try {
+    const rules = await all('SELECT * FROM auto_task_rules WHERE is_active = 1 ORDER BY id DESC');
+    res.json({
+      rules: rules.map((r) => ({
+        ...r,
+        target_emp_codes: safeJsonArray(r.target_emp_codes_json)
+      }))
+    });
+  } catch (err) {
+    console.error('[List Auto Rules Error]', err);
+    res.status(500).json({ error: 'Failed to load auto task rules.' });
+  }
+});
+
+router.post('/auto-rules', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    const title = String(req.body.title || '').trim();
+    const department = String(req.body.department || 'Web Development').trim();
+    const requiredSkill = String(req.body.required_skill || department).trim();
+    const description = String(req.body.description || '').trim();
+    const expectedOutput = String(req.body.expected_output || '').trim();
+    const priority = ['low', 'medium', 'high', 'urgent'].includes(req.body.priority) ? req.body.priority : 'medium';
+    const expectedHours = Math.max(0.5, Number(req.body.expected_hours || 8));
+    const uploadWindowHours = req.body.upload_window_hours !== undefined ? Math.max(0, Number(req.body.upload_window_hours)) : 24;
+    const targetMode = req.body.target_mode === 'all_online' ? 'all_online' : 'selected';
+    const targetCodes = Array.isArray(req.body.target_emp_codes)
+      ? req.body.target_emp_codes.map((c) => String(c).trim()).filter(Boolean)
+      : [];
+
+    if (!title) return res.status(400).json({ error: 'Auto task rule title is required.' });
+    if (targetMode === 'selected' && !targetCodes.length) {
+      return res.status(400).json({ error: 'Select at least one employee or choose All Online Employees.' });
+    }
+
+    const ins = await insert(
+      `INSERT INTO auto_task_rules (
+        title, department, required_skill, description, expected_output, priority,
+        expected_hours, upload_window_hours, target_mode, target_emp_codes_json, is_active, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      [
+        title, department, requiredSkill, description, expectedOutput, priority,
+        expectedHours, uploadWindowHours, targetMode, JSON.stringify(targetCodes),
+        req.user.username, new Date().toISOString()
+      ]
+    );
+
+    let dispatchedNow = 0;
+    if (req.body.dispatch_now !== false) {
+      const settings = await get('SELECT timezone FROM office_settings WHERE id = 1');
+      const now = new Date();
+      const todayStr = getPartsInTimezone(now, settings?.timezone || 'Asia/Kolkata').dateStr;
+      dispatchedNow = await dispatchAutoTaskRules(todayStr, now, ins.id);
+    }
+
+    await logAudit({
+      req,
+      action: 'AUTO_TASK_RULE_CREATED',
+      entityType: 'auto_task_rule',
+      entityId: ins.id,
+      details: { title, targetMode, targetCodes, dispatchedNow }
+    });
+    const rule = await get('SELECT * FROM auto_task_rules WHERE id = ?', [ins.id]);
+    res.status(201).json({ rule: { ...rule, target_emp_codes: safeJsonArray(rule.target_emp_codes_json) }, dispatched_now: dispatchedNow });
+  } catch (err) {
+    console.error('[Create Auto Rule Error]', err);
+    res.status(500).json({ error: 'Failed to create auto task rule.' });
+  }
+});
+
+router.delete('/auto-rules/:id', authenticate, requireRole('admin', 'super_admin', 'manager', 'hr'), async (req, res) => {
+  try {
+    await run('UPDATE auto_task_rules SET is_active = 0 WHERE id = ?', [Number(req.params.id)]);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to disable auto task rule.' });
+  }
+});
+
 router.get('/:id', authenticate, async (req, res) => {
   try {
     const taskId = Number(req.params.id);
@@ -674,7 +756,10 @@ router.post('/', authenticate, requireRole('admin', 'super_admin', 'manager', 'h
       : (uploadWindowHours > 0 ? new Date(now.getTime() + uploadWindowHours * 3600000).toISOString() : null);
 
     let assignees = [];
-    if (Array.isArray(req.body.assigned_to_codes) && req.body.assigned_to_codes.length) {
+    if (req.body.assign_all_online) {
+      const onlineRows = await all("SELECT emp_code FROM employees WHERE is_active = 1 AND (is_remote = 1 OR work_mode IN ('online', 'both')) ORDER BY emp_code ASC");
+      assignees = onlineRows.map((r) => r.emp_code);
+    } else if (Array.isArray(req.body.assigned_to_codes) && req.body.assigned_to_codes.length) {
       assignees = req.body.assigned_to_codes.map((c) => String(c).trim()).filter(Boolean);
     } else if (req.body.assigned_to_code) {
       assignees = [String(req.body.assigned_to_code).trim()];

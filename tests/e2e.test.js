@@ -1240,4 +1240,32 @@ test('16. Online daily task 24h/42h upload window lock, 2 late submission chance
     body: { deliverable_summary: 'Uploaded cleanly after Admin extended window by 24h.' }
   });
   assert.equal(s3Unlocked.status, 201);
+
+  // Auto-Daily Task Rule & Assign All Online Selected Employees
+  const autoRule = await reqJson('/api/tasks/auto-rules', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      title: 'Daily Standup Code Summary',
+      department: 'Python Development',
+      upload_window_hours: 24,
+      target_mode: 'selected',
+      target_emp_codes: ['201', '127'],
+      dispatch_now: true
+    }
+  });
+  assert.equal(autoRule.status, 201);
+  assert.equal(autoRule.data.dispatched_now, 2);
+
+  const assignOnline = await reqJson('/api/tasks', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      title: 'Weekly Online Sync Check',
+      department: 'Web Development',
+      assign_all_online: true
+    }
+  });
+  assert.equal(assignOnline.status, 201);
+  assert.ok(assignOnline.data.count >= 2);
 });

@@ -157,12 +157,13 @@
     if (status) params.set('status', status);
     if (priority) params.set('priority', priority);
 
-    const [metaRes, tasksRes, analyticsRes, projectsRes, empRes] = await Promise.all([
+    const [metaRes, tasksRes, analyticsRes, projectsRes, empRes, rulesRes] = await Promise.all([
       api('/api/tasks/meta'),
       api(`/api/tasks?${params.toString()}`),
       api('/api/tasks/admin-analytics'),
       api('/api/projects'),
-      state.employees.length ? Promise.resolve({ employees: state.employees }) : api('/api/employees')
+      state.employees.length ? Promise.resolve({ employees: state.employees }) : api('/api/employees'),
+      api('/api/tasks/auto-rules').catch(() => ({ rules: [] }))
     ]);
 
     aiState.meta = metaRes;
@@ -182,6 +183,7 @@
     renderAiTasksBoard();
     renderProjectsList();
     renderAnalyticsSubView(analyticsRes);
+    renderAutoTaskRules(rulesRes.rules || []);
   };
 
   function renderAiAnalyticsKpis(a) {
@@ -401,6 +403,82 @@
   });
   document.getElementById('aiAutoAssignBtn')?.addEventListener('click', () => {
     submitCreateTask(true).catch((err) => showToast(err.message));
+  });
+
+  document.getElementById('aiSelectAllOnlineBtn')?.addEventListener('click', () => {
+    const sel = document.getElementById('tskAssignees');
+    if (!sel) return;
+    const onlineCodes = new Set(
+      (state.employees || [])
+        .filter((e) => Number(e.is_remote) === 1 || e.work_mode === 'online' || e.work_mode === 'both')
+        .map((e) => e.emp_code)
+    );
+    let picked = 0;
+    Array.from(sel.options).forEach((opt) => {
+      opt.selected = onlineCodes.has(opt.value);
+      if (opt.selected) picked++;
+    });
+    const remoteChk = document.getElementById('tskRemoteFlag');
+    if (remoteChk) remoteChk.checked = true;
+    showToast(`Selected ${picked} online-eligible employee(s)!`);
+  });
+
+  function renderAutoTaskRules(rules = []) {
+    const box = document.getElementById('aiAutoRulesList');
+    if (!box) return;
+    box.innerHTML = rules.length
+      ? rules.map((r) => `
+        <div class="ai-hist-item">
+          <div class="ai-task-top">
+            <div>
+              <strong>${esc(r.title)}</strong>
+              <div class="muted-sm">${esc(r.department)} &bull; ${r.upload_window_hours}h Lock &bull; Target: ${r.target_mode === 'all_online' ? 'All Online Employees' : `${(r.target_emp_codes || []).length} Selected`}</div>
+              <div class="muted-sm">Last Dispatched: ${esc(r.last_dispatched_date || 'Pending')}</div>
+            </div>
+            <button type="button" class="btn-danger-sm" onclick="deleteAutoTaskRule(${r.id})" title="Disable Auto Rule"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+      `).join('')
+      : `<p class="muted-sm">No active auto-daily task rules yet. Fill Title/Details on the left and click <strong>Save Auto-Daily Rule</strong>.</p>`;
+  }
+
+  window.deleteAutoTaskRule = async function (ruleId) {
+    try {
+      await api(`/api/tasks/auto-rules/${ruleId}`, { method: 'DELETE' });
+      showToast('Auto-daily rule disabled.');
+      await window.loadAiTasksTab();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  document.getElementById('aiSaveAutoRuleBtn')?.addEventListener('click', async () => {
+    try {
+      const title = document.getElementById('tskTitle').value.trim();
+      if (!title) return showToast('Enter a task title first.');
+      const selectedCodes = Array.from(document.getElementById('tskAssignees').selectedOptions).map((o) => o.value);
+      const targetMode = selectedCodes.length ? 'selected' : 'all_online';
+      const res = await api('/api/tasks/auto-rules', {
+        method: 'POST',
+        body: {
+          title,
+          department: document.getElementById('tskDept').value,
+          required_skill: document.getElementById('tskSkill').value.trim() || document.getElementById('tskDept').value,
+          description: document.getElementById('tskDesc').value.trim(),
+          expected_output: document.getElementById('tskExpectedOutput').value.trim(),
+          priority: document.getElementById('tskPriority').value,
+          expected_hours: Number(document.getElementById('tskExpectedHours').value || 8),
+          upload_window_hours: Number(document.getElementById('tskUploadWindowHours')?.value ?? 24),
+          target_mode: targetMode,
+          target_emp_codes: selectedCodes,
+          dispatch_now: true
+        }
+      });
+      showToast(`Auto-daily rule saved & dispatched ${res.dispatched_now} task(s)!`, 4000);
+      await window.loadAiTasksTab();
+    } catch (err) {
+      showToast(err.message);
+    }
   });
 
   /* ==================== PROJECTS & MILESTONES ==================== */

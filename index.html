@@ -28,10 +28,10 @@
   <!-- Leaflet for Interactive Home & Admin GPS Maps -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="style.css?v=26" />
-  <script defer src="script.js?v=26"></script>
-  <script defer src="ai-workspace.js?v=26"></script>
-  <script defer src="gps-portal.js?v=26"></script>
+  <link rel="stylesheet" href="style.css?v=27" />
+  <script defer src="script.js?v=27"></script>
+  <script defer src="ai-workspace.js?v=27"></script>
+  <script defer src="gps-portal.js?v=27"></script>
 </head>
 <body>
 
@@ -1282,7 +1282,12 @@
                   </div>
                 </div>
                 <div class="form-group">
-                  <label>Assign To Employee(s) <span class="muted-sm">(Hold Ctrl/Tap to multi-select)</span></label>
+                  <div class="ai-task-top" style="margin-bottom:4px;">
+                    <label style="margin:0;">Assign To Employee(s) <span class="muted-sm">(Hold Ctrl/Tap to multi-select)</span></label>
+                    <button type="button" id="aiSelectAllOnlineBtn" class="btn-outline-sm" style="padding:3px 8px;font-size:11px;">
+                      <i class="fa-solid fa-users"></i> Select All Online Employees
+                    </button>
+                  </div>
                   <select id="tskAssignees" multiple size="5"></select>
                 </div>
                 <label class="checkbox-pill">
@@ -1294,7 +1299,10 @@
                     <i class="fa-solid fa-wand-magic-sparkles"></i> AI Recommend Best Match
                   </button>
                   <button type="button" id="aiAutoAssignBtn" class="btn-success-sm">
-                    <i class="fa-solid fa-robot"></i> AI Auto-Assign &amp; Create
+                    <i class="fa-solid fa-robot"></i> AI Auto-Assign Best
+                  </button>
+                  <button type="button" id="aiSaveAutoRuleBtn" class="btn-amber-sm">
+                    <i class="fa-solid fa-repeat"></i> Save Auto-Daily Rule (Selected/Online)
                   </button>
                   <button type="submit" class="btn-primary">
                     <i class="fa-solid fa-paper-plane"></i> Assign Selected Task(s)
@@ -1309,6 +1317,9 @@
               <div id="aiRecommendResults" class="ai-recommend-list">
                 <p class="muted-sm">Select a department or skill and click <strong>AI Recommend Best Match</strong> to preview ranked employees and workload capacity.</p>
               </div>
+              <h3 style="margin: 18px 0 6px;"><i class="fa-solid fa-repeat"></i> Active Auto-Daily Task Rules</h3>
+              <p class="sub-text">Automatically assigns daily tasks to all Admin-selected / online employees</p>
+              <div id="aiAutoRulesList" class="ai-history-list"></div>
             </div>
           </div>
         </div>

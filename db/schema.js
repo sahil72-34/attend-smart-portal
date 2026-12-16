@@ -395,6 +395,24 @@ async function createSchema() {
       created_at TEXT NOT NULL DEFAULT ${tsDefault}
     );
 
+    CREATE TABLE IF NOT EXISTS auto_task_rules (
+      id ${idCol},
+      title TEXT NOT NULL,
+      department TEXT NOT NULL DEFAULT 'Web Development',
+      required_skill TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      expected_output TEXT NOT NULL DEFAULT '',
+      priority TEXT NOT NULL DEFAULT 'medium',
+      expected_hours REAL NOT NULL DEFAULT 8,
+      upload_window_hours REAL NOT NULL DEFAULT 24,
+      target_mode TEXT NOT NULL DEFAULT 'selected',
+      target_emp_codes_json TEXT NOT NULL DEFAULT '[]',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      last_dispatched_date TEXT DEFAULT NULL,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT ${tsDefault}
+    );
+
     CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(date);
     CREATE INDEX IF NOT EXISTS idx_attendance_emp_date ON attendance(employee_code, date);
     CREATE INDEX IF NOT EXISTS idx_safety_date ON safety_verifications(verification_date);
