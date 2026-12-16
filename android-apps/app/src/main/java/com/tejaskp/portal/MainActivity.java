@@ -13,12 +13,14 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -26,6 +28,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -36,11 +39,12 @@ import org.json.JSONObject;
  * Employee (com.tejaskp.employee), Admin (com.tejaskp.admin), Manager (com.tejaskp.manager).
  */
 public class MainActivity extends Activity {
-    private static final int REQ_LOCATION = 1001;
+    private static final int REQ_PERMISSIONS = 1001;
     private static final int REQ_FILE_CHOOSER = 1002;
     private static final String KEY_SERVER_URL = "server_url";
 
     private WebView webView;
+    private ProgressBar progressBar;
     private SecureTokenVault vault;
     private ValueCallback<Uri[]> filePathCallback;
 
@@ -54,18 +58,24 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#0B1120"));
 
-        // Compact Native Role Bar with HTTPS Status & Secure Server Switcher
+        // Compact Native Role Bar with Refresh, Secure Server Switcher & Logout
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(24, 18, 24, 18);
+        bar.setPadding(20, 14, 20, 14);
         bar.setBackgroundColor(Color.parseColor("#111827"));
 
         TextView title = new TextView(this);
-        title.setText(getString(R.string.app_name) + " • Secure");
+        title.setText(getString(R.string.app_name));
         title.setTextColor(Color.WHITE);
         title.setTextSize(14f);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(title);
+
+        Button btnRefresh = new Button(this);
+        btnRefresh.setText("Refresh");
+        btnRefresh.setTextSize(11f);
+        btnRefresh.setOnClickListener(v -> webView.reload());
+        bar.addView(btnRefresh);
 
         Button btnServer = new Button(this);
         btnServer.setText("Server");
@@ -81,6 +91,12 @@ public class MainActivity extends Activity {
 
         root.addView(bar);
 
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 6));
+        progressBar.setVisibility(View.GONE);
+        root.addView(progressBar);
+
         webView = new WebView(this);
         webView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -91,7 +107,7 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         configureWebView();
-        ensureLocationPermissions();
+        ensureRuntimePermissions();
         webView.loadUrl(getConfiguredServerUrl());
     }
 
@@ -112,7 +128,7 @@ public class MainActivity extends Activity {
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(true);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        ws.setUserAgentString(ws.getUserAgentString() + " TejaskpAndroid/" + BuildConfig.APP_ROLE + "/2.2");
+        ws.setUserAgentString(ws.getUserAgentString() + " TejaskpAndroid/" + BuildConfig.APP_ROLE + "/2.3");
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -140,18 +156,42 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                progressBar.setVisibility(View.GONE);
                 injectRoleGuardScript();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request != null && request.isForMainFrame()) {
+                    String html = "<html><body style='background:#0b1120;color:#e2e8f0;font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:90vh;text-align:center;padding:24px;'>"
+                            + "<h2>Connection Issue</h2>"
+                            + "<p style='color:#94a3b8;max-width:340px;'>Unable to reach " + getConfiguredServerUrl() + ". Check mobile data / Wi-Fi and tap Retry.</p>"
+                            + "<button onclick='TejaskpAndroidBridge.retryLoad()' style='background:#3b82f6;color:#fff;border:none;padding:12px 24px;border-radius:10px;font-size:15px;font-weight:bold;'>Retry Connection</button>"
+                            + "</body></html>";
+                    view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+                }
             }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                progressBar.setVisibility(newProgress < 100 ? View.VISIBLE : View.GONE);
+                progressBar.setProgress(newProgress);
+            }
+
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
                 callback.invoke(origin, hasLocationPermission(), false);
             }
 
             @Override
+            @SuppressWarnings("deprecation")
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_PERMISSIONS);
+                }
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
                 filePathCallback = callback;
                 try {
@@ -187,16 +227,17 @@ public class MainActivity extends Activity {
                 || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void ensureLocationPermissions() {
+    private void ensureRuntimePermissions() {
         if (!hasLocationPermission()) {
             requestPermissions(new String[]{
                     Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION
-            }, REQ_LOCATION);
+            }, REQ_PERMISSIONS);
         }
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_FILE_CHOOSER && filePathCallback != null) {
@@ -237,6 +278,7 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -254,6 +296,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getIntegritySignal() {
             return AppIntegrityChecker.getIntegritySignal(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void retryLoad() {
+            runOnUiThread(() -> webView.loadUrl(getConfiguredServerUrl()));
         }
 
         @JavascriptInterface

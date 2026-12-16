@@ -81,10 +81,22 @@ function initConnection() {
   return { driver: 'sqlite', db: sqliteDb };
 }
 
+async function pgQueryWithRetry(pool, sql, params = []) {
+  try {
+    return await pool.query(sql, params);
+  } catch (err) {
+    const msg = String(err?.message || '');
+    const transient = /timeout|ECONNRESET|ETIMEDOUT|terminated|Connection ended/i.test(msg);
+    if (!transient) throw err;
+    await new Promise((r) => setTimeout(r, 250));
+    return pool.query(sql, params);
+  }
+}
+
 async function exec(sql) {
   const conn = initConnection();
   if (conn.driver === 'postgres') {
-    await conn.pool.query(sql);
+    await pgQueryWithRetry(conn.pool, sql);
     return;
   }
   conn.db.exec(sql);
@@ -93,7 +105,7 @@ async function exec(sql) {
 async function get(sql, params = []) {
   const conn = initConnection();
   if (conn.driver === 'postgres') {
-    const res = await conn.pool.query(toPgPlaceholders(sql), params);
+    const res = await pgQueryWithRetry(conn.pool, toPgPlaceholders(sql), params);
     return res.rows[0] || null;
   }
   const row = conn.db.prepare(sql).get(...params);
@@ -103,7 +115,7 @@ async function get(sql, params = []) {
 async function all(sql, params = []) {
   const conn = initConnection();
   if (conn.driver === 'postgres') {
-    const res = await conn.pool.query(toPgPlaceholders(sql), params);
+    const res = await pgQueryWithRetry(conn.pool, toPgPlaceholders(sql), params);
     return res.rows;
   }
   return conn.db.prepare(sql).all(...params);
@@ -112,7 +124,7 @@ async function all(sql, params = []) {
 async function run(sql, params = []) {
   const conn = initConnection();
   if (conn.driver === 'postgres') {
-    const res = await conn.pool.query(toPgPlaceholders(sql), params);
+    const res = await pgQueryWithRetry(conn.pool, toPgPlaceholders(sql), params);
     return { changes: res.rowCount || 0, lastInsertRowid: res.rows[0]?.id ?? null };
   }
   const info = conn.db.prepare(sql).run(...params);
@@ -127,7 +139,7 @@ async function insert(sql, params = []) {
   if (conn.driver === 'postgres') {
     const hasReturning = /\bRETURNING\b/i.test(sql);
     const finalSql = hasReturning ? sql : `${sql.trim().replace(/;$/, '')} RETURNING id`;
-    const res = await conn.pool.query(toPgPlaceholders(finalSql), params);
+    const res = await pgQueryWithRetry(conn.pool, toPgPlaceholders(finalSql), params);
     return {
       changes: res.rowCount || 0,
       id: res.rows[0]?.id ?? null
