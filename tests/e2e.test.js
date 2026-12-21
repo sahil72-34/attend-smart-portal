@@ -1140,6 +1140,16 @@ test('15. GPS geofencing attendance (GREEN/RED/YELLOW/ORANGE/GREY), home locatio
   const auditLogs = await reqJson('/api/audit-logs?action=ADMIN_GPS_DASHBOARD_VIEWED', { cookie: admin.cookie });
   assert.equal(auditLogs.status, 200);
   assert.ok(auditLogs.data.logs.length >= 1);
+
+  // Verify public Employee APK download catalog & Android MIME header
+  const appCat = await reqJson('/api/app-downloads');
+  assert.equal(appCat.status, 200);
+  const empApk = appCat.data.apps.find((a) => a.id === 'employee');
+  assert.equal(empApk?.available, true);
+  const dlRes = await fetch(`${baseUrl}${empApk.download_url}`);
+  assert.equal(dlRes.status, 200);
+  assert.ok((dlRes.headers.get('content-type') || '').includes('application/vnd.android.package-archive'));
+  assert.ok((dlRes.headers.get('content-disposition') || '').includes('tejaskp-employee-release.apk'));
 });
 
 test('16. Online daily task 24h/42h upload window lock, 2 late submission chances, 3rd strike hard lock, mail alert & Admin unlock', async () => {

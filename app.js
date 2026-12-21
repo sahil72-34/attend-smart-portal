@@ -136,7 +136,10 @@ app.get('/downloads/:file', (req, res, next) => {
   if (!/^tejaskp-(employee|admin|manager)-release\.apk$/.test(safeName)) return next();
   const fp = path.join(ANDROID_BUILDS_DIR, safeName);
   if (!fs.existsSync(fp)) return res.status(404).json({ error: 'APK build not found.' });
-  return res.download(fp, safeName);
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  return res.sendFile(fp);
 });
 
 // Explicitly serve allowed frontend assets only (never expose server/db/config files)

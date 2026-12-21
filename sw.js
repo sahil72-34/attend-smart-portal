@@ -1,11 +1,11 @@
-const CACHE_NAME = 'attendx-pro-v34';
+const CACHE_NAME = 'attendx-pro-v35';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/style.css?v=34',
-  '/script.js?v=34',
-  '/ai-workspace.js?v=34',
-  '/gps-portal.js?v=34',
+  '/style.css?v=35',
+  '/script.js?v=35',
+  '/ai-workspace.js?v=35',
+  '/gps-portal.js?v=35',
   '/manifest.json?v=22',
   '/icons/company-logo.jpg?v=17',
   '/icons/tejaskp-180.png',
@@ -30,8 +30,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache API calls or SSE streams
-  if (url.pathname.startsWith('/api/') || event.request.method !== 'GET') {
+  // Never intercept API calls, SSE streams, or APK file downloads
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/') || event.request.method !== 'GET') {
     return;
   }
 

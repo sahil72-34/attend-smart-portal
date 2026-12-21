@@ -113,11 +113,6 @@ function isRunningStandaloneApp() {
   return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 }
 
-if (isRunningStandaloneApp()) {
-  document.getElementById('installPwaBtn')?.classList.add('hidden');
-  document.getElementById('installPwaBtnLogin')?.classList.add('hidden');
-}
-
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   state.deferredInstallPrompt = e;
@@ -136,44 +131,51 @@ window.triggerNativePwaInstall = async function () {
 
 async function promptInstallPwa() {
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  let apps = [];
+  const role = state.user?.role || '';
+  const fallbackApps = [
+    { id: 'employee', name: 'TEJASKP Employee App', file: 'tejaskp-employee-release.apk', package_id: 'com.tejaskp.employee', available: true, download_url: '/downloads/tejaskp-employee-release.apk' },
+    { id: 'admin', name: 'TEJASKP Admin App', file: 'tejaskp-admin-release.apk', package_id: 'com.tejaskp.admin', available: true, download_url: '/downloads/tejaskp-admin-release.apk' },
+    { id: 'manager', name: 'TEJASKP Manager App', file: 'tejaskp-manager-release.apk', package_id: 'com.tejaskp.manager', available: true, download_url: '/downloads/tejaskp-manager-release.apk' }
+  ];
+  let apps = fallbackApps;
   try {
     const res = await fetch('/api/app-downloads', { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
-      apps = Array.isArray(data.apps) ? data.apps : [];
+      if (Array.isArray(data.apps) && data.apps.length) apps = data.apps;
     }
   } catch {
-    apps = [];
+    apps = fallbackApps;
   }
 
-  const apkHtml = apps.length
-    ? apps.map((a) => `
-      <div class="ai-hist-item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+  const preferredId = isEmployeeRole(role) ? 'employee' : (role === 'manager' ? 'manager' : (isManagerRole(role) ? 'admin' : 'employee'));
+  const sortedApps = [...apps].sort((a, b) => (a.id === preferredId ? -1 : (b.id === preferredId ? 1 : 0)));
+
+  const apkHtml = sortedApps.map((a) => `
+      <div class="ai-hist-item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;${a.id === preferredId ? 'border-color:rgba(16,185,129,0.5);background:rgba(16,185,129,0.08);' : ''}">
         <div style="min-width:0;">
-          <strong><i class="fa-brands fa-android" style="color:#34d399;"></i> ${esc(a.name)}</strong>
+          <strong><i class="fa-brands fa-android" style="color:#34d399;"></i> ${esc(a.name)}${a.id === preferredId ? ' <span class="badge badge-green" style="margin-left:5px;">For You</span>' : ''}</strong>
           <div class="muted-sm">${esc(a.package_id)}${a.size_bytes ? ` &bull; ${Math.round(a.size_bytes / 1024)} KB` : ''}</div>
         </div>
         ${a.available && a.download_url
           ? `<a class="btn-primary" style="padding:8px 13px;font-size:12.5px;text-decoration:none;white-space:nowrap;" href="${esc(a.download_url)}" download="${esc(a.file || 'tejaskp-app.apk')}"><i class="fa-solid fa-download"></i> Download APK</a>`
           : `<span class="badge badge-muted">Unavailable</span>`}
       </div>
-    `).join('')
-    : `<p class="muted-sm" style="margin:0;">Could not load APK list right now. Check <strong>/api/app-downloads</strong> or install via browser menu below.</p>`;
+    `).join('');
 
   const installBtnHtml = state.deferredInstallPrompt
     ? `<button type="button" class="btn-success-sm btn-full" style="padding:11px;" onclick="triggerNativePwaInstall()">
-         <i class="fa-solid fa-mobile-screen-button"></i> Install App Directly to Home Screen
+         <i class="fa-solid fa-mobile-screen-button"></i> Install Website App to Home Screen
        </button>`
     : '';
 
   openModal('Download & Install TEJASKP AI App', `
-    <p class="sub-text" style="margin:0;">Download your signed <strong>Android APK</strong> app directly, or install as a full-screen PWA on iPhone / Desktop:</p>
+    <p class="sub-text" style="margin:0;">Employees &amp; Admins can download the signed <strong>Android APK</strong> directly below, or install the website app on iPhone / Android / Desktop:</p>
     <div class="ai-history-list">${apkHtml}</div>
     ${installBtnHtml}
     ${isIos
       ? `<div class="feed-item"><div><strong>iPhone / iPad (Safari)</strong><p>1. Open this link in <strong>Safari</strong>.<br>2. Tap <strong>Share</strong> (<i class="fa-solid fa-arrow-up-from-bracket"></i>) at the bottom.<br>3. Tap <strong>Add to Home Screen</strong> &rarr; <strong>Add</strong>.</p></div></div>`
-      : `<div class="feed-item"><div><strong>Browser Shortcut Install (Android / Desktop)</strong><p>Tap browser <strong>3-dot menu (&vellip;)</strong> &rarr; <strong>Install app</strong> (or <strong>Add to Home screen</strong>).</p></div></div>`}
+      : `<div class="feed-item"><div><strong>Website App Shortcut (Android / Desktop)</strong><p>Tap Chrome <strong>3-dot menu (&vellip;)</strong> &rarr; <strong>Install app</strong> (or <strong>Add to Home screen</strong>).<br><span class="muted-sm">Note: On Android, tap <strong>Download APK</strong> above and allow "Install unknown apps" for Chrome if prompted.</span></p></div></div>`}
   `);
 }
 window.openDownloadCenterModal = promptInstallPwa;
