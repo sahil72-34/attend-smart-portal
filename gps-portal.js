@@ -689,28 +689,7 @@
   document.getElementById('adminGpsRefreshBtn')?.addEventListener('click', () => window.loadAdminGpsTab());
 
   /* ==================== ANDROID APPS MODAL (3 SIGNED BUILDS) ==================== */
-  document.getElementById('openAndroidAppsBtn')?.addEventListener('click', async () => {
-    try {
-      const res = await api('/api/app-downloads');
-      const apps = res.apps || [];
-      openModal('TEJASKP AI — Individual Android Apps (APK)', `
-        <p class="sub-text">Three dedicated signed Android applications connecting securely to this backend:</p>
-        <div class="ai-history-list">
-          ${apps.map((a) => `
-            <div class="ai-hist-item" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-              <div>
-                <strong><i class="fa-brands fa-android" style="color:#34d399;"></i> ${esc(a.name)}</strong>
-                <div class="muted-sm">${esc(a.package_id)}${a.size_bytes ? ` • ${(a.size_bytes / (1024 * 1024)).toFixed(2)} MB` : ''}</div>
-              </div>
-              ${a.available
-                ? `<a class="btn-primary" style="padding:7px 12px;font-size:12px;text-decoration:none;" href="${esc(a.download_url)}"><i class="fa-solid fa-download"></i> Download APK</a>`
-                : `<span class="badge badge-muted">Local APK Artifact</span>`}
-            </div>
-          `).join('')}
-        </div>
-      `);
-    } catch (err) {
-      showToast(err.message);
-    }
+  document.getElementById('openAndroidAppsBtn')?.addEventListener('click', () => {
+    window.openDownloadCenterModal?.();
   });
 })();
