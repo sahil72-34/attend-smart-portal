@@ -28,10 +28,10 @@
   <!-- Leaflet for Interactive Home & Admin GPS Maps -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="style.css?v=30" />
-  <script defer src="script.js?v=30"></script>
-  <script defer src="ai-workspace.js?v=30"></script>
-  <script defer src="gps-portal.js?v=30"></script>
+  <link rel="stylesheet" href="style.css?v=31" />
+  <script defer src="script.js?v=31"></script>
+  <script defer src="ai-workspace.js?v=31"></script>
+  <script defer src="gps-portal.js?v=31"></script>
 </head>
 <body>
 
@@ -320,9 +320,18 @@
             </button>
           </div>
 
-          <div id="empDashWorkSplit" class="ai-split-2" style="margin-top: 14px;">
+          <div id="empDashTaskSummaryBar" class="emp-dash-summary-bar"></div>
+
+          <div id="empDashWorkSplit" class="ai-split-2" style="margin-top: 12px;">
             <div>
-              <h4 style="margin: 0 0 8px;"><i class="fa-solid fa-list-check"></i> Assigned &amp; Active Work</h4>
+              <div class="card-head-row" style="margin-bottom: 8px; gap: 6px;">
+                <h4 style="margin: 0;"><i class="fa-solid fa-list-check"></i> Assigned &amp; Active Work</h4>
+                <div class="mode-switcher" id="empDashTaskFilterBar">
+                  <button type="button" class="mode-tab active" data-emp-filter="all">All</button>
+                  <button type="button" class="mode-tab" data-emp-filter="pending">Not Done</button>
+                  <button type="button" class="mode-tab" data-emp-filter="done">Done</button>
+                </div>
+              </div>
               <div id="empDashTasksList" class="ai-history-list"></div>
             </div>
             <div>

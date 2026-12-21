@@ -94,6 +94,19 @@
     return `<span class="badge ${map[priority] || 'badge-muted'}">${esc((priority || 'medium').toUpperCase())}</span>`;
   }
 
+  function renderEmployeeCompletionBadge(t) {
+    const subCount = Number(t?.submission_count || (t?.latest_submission ? 1 : 0));
+    const isApproved = t?.status === 'approved';
+    const isDone = Boolean(t?.employee_done || subCount > 0 || t?.actual_completed_at || isApproved);
+    if (isApproved) {
+      return `<span class="emp-completion-pill done"><i class="fa-solid fa-circle-check"></i> Task Done &amp; Approved</span>`;
+    }
+    if (isDone) {
+      return `<span class="emp-completion-pill submitted"><i class="fa-solid fa-cloud-arrow-up"></i> Submitted (${subCount || 1}x)</span>`;
+    }
+    return `<span class="emp-completion-pill pending"><i class="fa-solid fa-hourglass-half"></i> Not Done Yet</span>`;
+  }
+
   function empLinkHtml(empCode, name) {
     if (!empCode) return esc(name || '-');
     if (isManagerRole(state.user?.role)) {
@@ -253,6 +266,7 @@
           ${formatTaskStatusBadge(t.status)}
         </div>
         <div class="ai-task-meta-row">
+          ${renderEmployeeCompletionBadge(t)}
           ${formatPriorityBadge(t.priority)}
           ${remoteBadge}
           ${delayedBadge}
@@ -264,7 +278,9 @@
         ${t.effective_upload_locked ? `<div class="muted-sm" style="color:#f87171;"><strong><i class="fa-solid fa-ban"></i> Locked after ${t.upload_window_hours || 24}h window:</strong> Max 2 late chances exceeded (3rd late attempt blocked &amp; email alert sent).</div>` : ''}
         <div class="muted-sm">
           Assignee: ${empLinkHtml(t.assigned_to_code, t.assigned_to_name)} (#${esc(t.assigned_to_code)})
-          &bull; Deadline: <strong>${esc(String(t.deadline_at || '').slice(0, 16).replace('T', ' '))}</strong>
+          &bull; Deadline: <strong>${esc(formatShortDt(t.deadline_at))}</strong>
+          ${t.last_submitted_at ? ` &bull; Submitted: <strong>${esc(formatShortDt(t.last_submitted_at))}</strong>` : ''}
+          ${t.last_file_name ? ` &bull; File: <strong>${esc(t.last_file_name)}</strong>` : ''}
         </div>
         <div>
           <div class="ai-task-meta-row" style="justify-content:space-between;margin-bottom:4px;">
@@ -752,6 +768,49 @@
   document.getElementById('myWorkStatusFilter')?.addEventListener('change', () => window.loadMyWorkTab());
   document.getElementById('myWorkRefreshBtn')?.addEventListener('click', () => window.loadMyWorkTab());
 
+  let empDashFilter = 'all';
+
+  function renderEmpDashTasksList() {
+    const res = aiState.myDashboard;
+    const taskListEl = document.getElementById('empDashTasksList');
+    if (!res || !taskListEl) return;
+    const allTasks = res.tasks || [];
+    const tasks = allTasks.filter((t) => {
+      if (empDashFilter === 'done') return Boolean(t.employee_done);
+      if (empDashFilter === 'pending') return !t.employee_done;
+      return true;
+    });
+    taskListEl.innerHTML = tasks.length
+      ? tasks.slice(0, 8).map((t) => `
+        <div class="ai-hist-item">
+          <div class="ai-task-top">
+            <div>
+              <strong>${esc(t.task_code)}: ${esc(t.title)}</strong>
+              <div class="emp-time-chips">
+                ${renderEmployeeCompletionBadge(t)}
+                <span class="emp-time-chip"><i class="fa-regular fa-calendar-plus"></i> Assigned: ${esc(formatShortDt(t.assigned_at || t.created_at))}</span>
+                <span class="emp-time-chip"><i class="fa-regular fa-clock"></i> ${t.last_submitted_at ? `Done: ${esc(formatShortDt(t.last_submitted_at))}` : `Due: ${esc(formatShortDt(t.deadline_at))}`}</span>
+                ${t.last_file_name ? `<span class="emp-time-chip"><i class="fa-regular fa-file-lines"></i> ${esc(t.last_file_name)}</span>` : ''}
+              </div>
+            </div>
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+              ${formatTaskStatusBadge(t.status)}
+              ${t.latest_score !== null && t.latest_score !== undefined ? `<span class="badge badge-blue">${t.latest_score}/100</span>` : ''}
+            </div>
+          </div>
+          <div class="toolbar-actions" style="margin-top:8px;">
+            <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${t.id})">Details</button>
+            ${t.status !== 'approved' && !t.effective_upload_locked ? `
+              <button type="button" class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="openSubmitWorkModal(${t.id})">
+                <i class="fa-solid fa-upload"></i> ${t.employee_done ? 'Re-upload File' : 'Upload File'}
+              </button>` : ''}
+            ${t.effective_upload_locked ? `<span class="badge badge-red"><i class="fa-solid fa-lock"></i> Locked</span>` : ''}
+          </div>
+        </div>
+      `).join('')
+      : `<p class="muted-sm">${allTasks.length ? 'No tasks match this status filter.' : 'No assigned tasks yet. Use <strong>Upload Work File</strong> above to log &amp; upload your daily work anytime.'}</p>`;
+  }
+
   window.loadEmployeeOverviewWork = async function () {
     const card = document.getElementById('employeeWorkUploadCard');
     if (!card || card.classList.contains('hidden')) return;
@@ -760,46 +819,30 @@
       aiState.myDashboard = res;
       const tasks = res.tasks || [];
       const submissions = res.submissions || [];
+      const s = res.stats || {};
+      const doneCount = s.done_count ?? tasks.filter((t) => t.employee_done).length;
+      const notDoneCount = s.not_done_count ?? Math.max(0, tasks.length - doneCount);
+
+      const summaryBar = document.getElementById('empDashTaskSummaryBar');
+      if (summaryBar) {
+        summaryBar.innerHTML = `
+          <div class="emp-summary-pill"><span>Total Tasks</span><strong>${tasks.length}</strong></div>
+          <div class="emp-summary-pill done"><span>Task Done ✓</span><strong>${doneCount}</strong></div>
+          <div class="emp-summary-pill pending"><span>Not Done Yet</span><strong>${notDoneCount}</strong></div>
+          <div class="emp-summary-pill files"><span>Files Uploaded</span><strong>${submissions.length}</strong></div>
+        `;
+      }
 
       const sel = document.getElementById('empDashTaskSelect');
       if (sel) {
         const submittable = tasks.filter((t) => t.status !== 'approved' && !t.effective_upload_locked);
         const taskOpts = submittable.map((t) =>
-          `<option value="${t.id}">[${esc(t.task_code)}] ${esc(t.title)} (Due: ${esc(formatShortDt(t.deadline_at))})</option>`
+          `<option value="${t.id}">[${esc(t.task_code)}] ${esc(t.title)} — ${t.employee_done ? 'Submitted' : 'Not Done Yet'} (Due: ${esc(formatShortDt(t.deadline_at))})</option>`
         ).join('');
         sel.innerHTML = `${taskOpts}<option value="__SELF__">+ Log &amp; Upload Self Daily Work (Create &amp; Submit Now)</option>`;
       }
 
-      const taskListEl = document.getElementById('empDashTasksList');
-      if (taskListEl) {
-        taskListEl.innerHTML = tasks.length
-          ? tasks.slice(0, 6).map((t) => `
-            <div class="ai-hist-item">
-              <div class="ai-task-top">
-                <div>
-                  <strong>${esc(t.task_code)}: ${esc(t.title)}</strong>
-                  <div class="emp-time-chips">
-                    <span class="emp-time-chip"><i class="fa-regular fa-calendar-plus"></i> Assigned: ${esc(formatShortDt(t.assigned_at || t.created_at))}</span>
-                    <span class="emp-time-chip"><i class="fa-regular fa-clock"></i> ${t.actual_completed_at ? `Done: ${esc(formatShortDt(t.actual_completed_at))}` : `Due: ${esc(formatShortDt(t.deadline_at))}`}</span>
-                  </div>
-                </div>
-                <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-                  ${formatTaskStatusBadge(t.status)}
-                  ${t.latest_score !== null && t.latest_score !== undefined ? `<span class="badge badge-blue">${t.latest_score}/100</span>` : ''}
-                </div>
-              </div>
-              <div class="toolbar-actions" style="margin-top:8px;">
-                <button type="button" class="btn-outline-sm" onclick="openTaskDetailModal(${t.id})">Details</button>
-                ${t.status !== 'approved' && !t.effective_upload_locked ? `
-                  <button type="button" class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="openSubmitWorkModal(${t.id})">
-                    <i class="fa-solid fa-upload"></i> Upload File
-                  </button>` : ''}
-                ${t.effective_upload_locked ? `<span class="badge badge-red"><i class="fa-solid fa-lock"></i> Locked</span>` : ''}
-              </div>
-            </div>
-          `).join('')
-          : `<p class="muted-sm">No assigned tasks yet. Use <strong>Upload Work File</strong> above to log &amp; upload your daily work anytime.</p>`;
-      }
+      renderEmpDashTasksList();
 
       const subListEl = document.getElementById('empDashSubmissionsList');
       if (subListEl) {
@@ -942,6 +985,14 @@
   });
   document.getElementById('empDashWorkRefreshBtn')?.addEventListener('click', () => window.loadEmployeeOverviewWork());
   document.getElementById('empDashOpenMyWorkBtn')?.addEventListener('click', () => switchTab('myWorkTab'));
+  document.getElementById('empDashTaskFilterBar')?.querySelectorAll('.mode-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('empDashTaskFilterBar')?.querySelectorAll('.mode-tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      empDashFilter = btn.dataset.empFilter || 'all';
+      renderEmpDashTasksList();
+    });
+  });
 
   /* ==================== REMOTE DIGITAL WORK HUB ==================== */
   window.loadRemoteHubTab = async function () {
@@ -1445,6 +1496,7 @@
                       <div class="muted-sm">${esc(t.department)}${t.project_name ? ` &bull; ${esc(t.project_name)}` : ''}</div>
                     </div>
                     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                      ${renderEmployeeCompletionBadge({ ...t, submission_count: t.submission_count })}
                       ${formatTaskStatusBadge(t.status)}
                       ${t.latest_score !== null && t.latest_score !== undefined ? `<span class="badge badge-blue">${t.latest_score}/100</span>` : ''}
                     </div>

@@ -190,11 +190,27 @@ router.get('/my-dashboard', authenticate, async (req, res) => {
     ]);
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
+    const subsByTask = new Map();
+    for (const s of submissions) {
+      if (!subsByTask.has(s.task_id)) subsByTask.set(s.task_id, []);
+      subsByTask.get(s.task_id).push(s);
+    }
+
     const empStrikes = Number(employee?.late_task_strikes || 0);
     const tasks = rawTasks.map((t) => {
       const h = hydrateTask(t, empStrikes);
       const prj = t.project_id ? projectMap.get(t.project_id) : null;
-      return { ...h, project_name: prj ? prj.name : '' };
+      const taskSubs = subsByTask.get(t.id) || [];
+      const latestSub = taskSubs[0] || null;
+      const done = taskSubs.length > 0 || Boolean(t.actual_completed_at) || t.status === 'approved';
+      return {
+        ...h,
+        project_name: prj ? prj.name : '',
+        submission_count: taskSubs.length,
+        employee_done: done,
+        last_submitted_at: latestSub?.submitted_at || t.actual_completed_at || '',
+        last_file_name: taskSubs.find((s) => s.file_name)?.file_name || ''
+      };
     });
 
     const verifications = rawVerifs.map(hydrateVerification);
@@ -204,8 +220,11 @@ router.get('/my-dashboard', authenticate, async (req, res) => {
       verification: verifBySub.get(s.id) || null
     }));
 
+    const doneCount = tasks.filter((t) => t.employee_done).length;
     const stats = {
       total: tasks.length,
+      done_count: doneCount,
+      not_done_count: Math.max(0, tasks.length - doneCount),
       pending: tasks.filter((t) => t.status === 'pending').length,
       in_progress: tasks.filter((t) => t.status === 'in_progress').length,
       under_review: tasks.filter((t) => ['under_review', 'flagged'].includes(t.status)).length,
@@ -521,7 +540,7 @@ router.get('/', authenticate, async (req, res) => {
     const remoteOnly = req.query.is_remote_task === '1' || req.query.is_remote_task === 'true';
     const q = String(req.query.q || '').trim().toLowerCase();
 
-    const [rawTasks, projects, empStrikesRows] = await Promise.all([
+    const [rawTasks, projects, empStrikesRows, subStatsRows] = await Promise.all([
       all(
         `SELECT t.id, t.task_code, t.project_id, t.department, t.required_skill, t.title, t.description,
                 t.instructions, t.expected_output, t.evaluation_criteria_json, t.reference_file_name,
@@ -534,11 +553,17 @@ router.get('/', authenticate, async (req, res) => {
          FROM tasks t ORDER BY t.id DESC`
       ),
       all('SELECT id, name, code FROM projects'),
-      all('SELECT emp_code, late_task_strikes FROM employees')
+      all('SELECT emp_code, late_task_strikes FROM employees'),
+      all(
+        `SELECT task_id, COUNT(*) AS submission_count, MAX(submitted_at) AS last_submitted_at, MAX(file_name) AS last_file_name
+         FROM task_submissions
+         GROUP BY task_id`
+      )
     ]);
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
     const strikesMap = new Map(empStrikesRows.map((e) => [e.emp_code, Number(e.late_task_strikes || 0)]));
+    const subStatsMap = new Map(subStatsRows.map((s) => [Number(s.task_id), s]));
     const isEmp = isEmployeeRole(req.user.role);
     const myCode = req.user.employee_code || '__none__';
 
@@ -546,7 +571,17 @@ router.get('/', authenticate, async (req, res) => {
       .map((t) => {
         const h = hydrateTask(t, strikesMap.get(t.assigned_to_code) || 0);
         const prj = t.project_id ? projectMap.get(t.project_id) : null;
-        return { ...h, project_name: prj ? prj.name : '' };
+        const ss = subStatsMap.get(Number(t.id));
+        const subCount = Number(ss?.submission_count || 0);
+        const done = subCount > 0 || Boolean(t.actual_completed_at) || t.status === 'approved';
+        return {
+          ...h,
+          project_name: prj ? prj.name : '',
+          submission_count: subCount,
+          employee_done: done,
+          last_submitted_at: ss?.last_submitted_at || t.actual_completed_at || '',
+          last_file_name: ss?.last_file_name || ''
+        };
       })
       .filter((t) => {
         if (isEmp && t.assigned_to_code !== myCode) return false;

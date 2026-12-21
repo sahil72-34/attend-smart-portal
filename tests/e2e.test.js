@@ -1303,4 +1303,19 @@ test('17. Employee dashboard self-work file upload & Admin click-name work timel
   assert.ok(selfTask, 'Self-logged task should appear when Admin clicks employee name');
   assert.ok(selfTask.completed_at_display);
   assert.equal(selfTask.uploaded_files[0].file_name, 'ui-audit-report.txt');
+
+  // Verify Employee Dashboard & Admin Task list clearly report Done vs Not Done Yet
+  const myDash = await reqJson('/api/tasks/my-dashboard', { cookie: dishant.cookie });
+  assert.equal(myDash.status, 200);
+  assert.ok(myDash.data.stats.done_count >= 1);
+  assert.ok(typeof myDash.data.stats.not_done_count === 'number');
+  const dashSelf = myDash.data.tasks.find((t) => t.id === selfUp.data.task.id);
+  assert.equal(dashSelf.employee_done, true);
+  assert.equal(dashSelf.last_file_name, 'ui-audit-report.txt');
+
+  const adminTasks = await reqJson(`/api/tasks?assigned_to_code=${encodeURIComponent(empCode)}`, { cookie: admin.cookie });
+  assert.equal(adminTasks.status, 200);
+  const adminSelf = adminTasks.data.tasks.find((t) => t.id === selfUp.data.task.id);
+  assert.equal(adminSelf.employee_done, true);
+  assert.equal(adminSelf.submission_count, 1);
 });
