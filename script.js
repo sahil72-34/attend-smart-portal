@@ -97,9 +97,6 @@ function applyTheme(theme) {
 function toggleTheme() {
   const cur = document.documentElement.getAttribute('data-theme') || 'dark';
   applyTheme(cur === 'dark' ? 'light' : 'dark');
-  if (state.user && state.activeTab === 'dashboardTab') {
-    renderCharts();
-  }
 }
 
 applyTheme(localStorage.getItem('attendx_theme') || 'dark');
@@ -520,7 +517,6 @@ async function loadDashboard() {
     `;
   }
 
-  renderCharts();
   renderRecentDashboardFeed();
 }
 
@@ -647,118 +643,6 @@ function renderEmployeeQuickCard(todayRec) {
 
 document.getElementById('goToGuardTerminalBtn').addEventListener('click', () => switchTab('safetyTab'));
 document.getElementById('viewAllNotifsFromDash').addEventListener('click', openNotifDrawer);
-
-function renderCharts() {
-  if (typeof Chart === 'undefined') return;
-  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-  const tickColor = isLight ? '#475569' : '#94a3b8';
-  const gridColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.06)';
-
-  // Attendance trend chart
-  const trendCanvas = document.getElementById('attendanceTrendChart');
-  if (state.charts.trend) state.charts.trend.destroy();
-
-  const trend = state.attendanceData?.trend || [];
-  if (trend.length > 0) {
-    state.charts.trend = new Chart(trendCanvas, {
-      type: 'bar',
-      data: {
-        labels: trend.map((d) => d.date.slice(5)),
-        datasets: [
-          { label: 'Present', data: trend.map((d) => d.present), backgroundColor: '#10b981', borderRadius: 6 },
-          { label: 'Late', data: trend.map((d) => d.late), backgroundColor: '#f59e0b', borderRadius: 6 },
-          { label: 'Absent', data: trend.map((d) => d.absent), backgroundColor: '#ef4444', borderRadius: 6 }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: tickColor } } },
-        scales: {
-          x: { ticks: { color: tickColor }, grid: { color: gridColor } },
-          y: { beginAtZero: true, ticks: { color: tickColor, stepSize: 1 }, grid: { color: gridColor } }
-        }
-      }
-    });
-  } else if (state.attendanceData?.history) {
-    const hist = [...state.attendanceData.history].slice(0, 7).reverse();
-    state.charts.trend = new Chart(trendCanvas, {
-      type: 'line',
-      data: {
-        labels: hist.map((h) => h.date.slice(5)),
-        datasets: [{
-          label: 'Working Hours',
-          data: hist.map((h) => Number(h.working_hours || 0)),
-          borderColor: '#3b82f6',
-          backgroundColor: 'rgba(59,130,246,0.18)',
-          fill: true,
-          tension: 0.35
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: tickColor } } },
-        scales: {
-          x: { ticks: { color: tickColor }, grid: { color: gridColor } },
-          y: { beginAtZero: true, ticks: { color: tickColor }, grid: { color: gridColor } }
-        }
-      }
-    });
-  } else {
-    state.charts.trend = new Chart(trendCanvas, {
-      type: 'bar',
-      data: {
-        labels: ['Bikes', 'Cars', 'Other'],
-        datasets: [{
-          label: 'Registered Vehicles',
-          data: [
-            state.safetyDashboard?.totalBikes || 0,
-            state.safetyDashboard?.totalCars || 0,
-            state.safetyDashboard?.totalOthers || 0
-          ],
-          backgroundColor: ['#3b82f6', '#10b981', '#8b5cf6'],
-          borderRadius: 8
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { labels: { color: tickColor } } },
-        scales: {
-          x: { ticks: { color: tickColor }, grid: { color: gridColor } },
-          y: { beginAtZero: true, ticks: { color: tickColor, stepSize: 1 }, grid: { color: gridColor } }
-        }
-      }
-    });
-  }
-
-  // Safety doughnut chart
-  const safetyCanvas = document.getElementById('safetyComplianceChart');
-  if (state.charts.safety) state.charts.safety.destroy();
-  const sk = state.safetyDashboard || {};
-  state.charts.safety = new Chart(safetyCanvas, {
-    type: 'doughnut',
-    data: {
-      labels: ['Helmet Worn', 'Helmet Violation', 'Seat Belt Worn', 'Seat Belt Violation'],
-      datasets: [{
-        data: [
-          sk.helmetVerified || 0,
-          sk.helmetNotVerified || 0,
-          sk.seatbeltVerified || 0,
-          sk.seatbeltNotVerified || 0
-        ],
-        backgroundColor: ['#10b981', '#ef4444', '#3b82f6', '#f59e0b'],
-        borderWidth: 0
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { position: 'bottom', labels: { color: tickColor } } }
-    }
-  });
-}
 
 function renderRecentDashboardFeed() {
   const feed = document.getElementById('dashboardRecentFeed');
