@@ -169,15 +169,58 @@ async function promptInstallPwa() {
        </button>`
     : '';
 
+  const portalOrigin = window.location.origin;
+  const shareBlockHtml = `
+    <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;">
+      <button type="button" class="btn-wa-sm" style="padding:11px 14px;font-size:13px;width:100%;" onclick="shareAppOnWhatsApp()">
+        <i class="fa-brands fa-whatsapp"></i> Share App on WhatsApp (iPhone &amp; Android)
+      </button>
+      <button type="button" class="btn-outline-sm" style="padding:11px 13px;" onclick="copyPortalAppLink()" title="Copy Portal Link">
+        <i class="fa-regular fa-copy"></i> Copy Link
+      </button>
+    </div>
+  `;
+
   openModal('Download & Install TEJASKP AI App', `
-    <p class="sub-text" style="margin:0;">Employees &amp; Admins can download the signed <strong>Android APK</strong> directly below, or install the website app on iPhone / Android / Desktop:</p>
+    <p class="sub-text" style="margin:0;">Employees &amp; Admins can download the signed <strong>Android APK</strong> directly below, share on WhatsApp, or install the full-screen app on iPhone / Desktop:</p>
+    ${shareBlockHtml}
     <div class="ai-history-list">${apkHtml}</div>
     ${installBtnHtml}
     ${isIos
-      ? `<div class="feed-item"><div><strong>iPhone / iPad (Safari)</strong><p>1. Open this link in <strong>Safari</strong>.<br>2. Tap <strong>Share</strong> (<i class="fa-solid fa-arrow-up-from-bracket"></i>) at the bottom.<br>3. Tap <strong>Add to Home Screen</strong> &rarr; <strong>Add</strong>.</p></div></div>`
-      : `<div class="feed-item"><div><strong>Website App Shortcut (Android / Desktop)</strong><p>Tap Chrome <strong>3-dot menu (&vellip;)</strong> &rarr; <strong>Install app</strong> (or <strong>Add to Home screen</strong>).<br><span class="muted-sm">Note: On Android, tap <strong>Download APK</strong> above and allow "Install unknown apps" for Chrome if prompted.</span></p></div></div>`}
+      ? `<div class="feed-item"><div><strong>iPhone / iPad (Safari App Install)</strong><p>1. Open <strong>${esc(portalOrigin)}</strong> in <strong>Safari</strong>.<br>2. Tap <strong>Share</strong> (<i class="fa-solid fa-arrow-up-from-bracket"></i>) at the bottom.<br>3. Tap <strong>Add to Home Screen</strong> &rarr; <strong>Add</strong>.</p></div></div>`
+      : `<div class="feed-item"><div><strong>Website App Shortcut (iPhone Safari / Android Chrome / Desktop)</strong><p><strong>Android:</strong> Tap <strong>Download APK</strong> above or Chrome <strong>3-dot menu (&vellip;)</strong> &rarr; <strong>Install app</strong>.<br><strong>iPhone:</strong> Open portal link in <strong>Safari</strong> &rarr; <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong>.</p></div></div>`}
   `);
 }
+
+window.shareAppOnWhatsApp = function () {
+  const origin = window.location.origin;
+  const company = document.getElementById('brandCompanyName')?.textContent || 'TEJASKP AI';
+  const msg = [
+    `*${company} — Attendance & Work Portal App*`,
+    ``,
+    `Portal Link: ${origin}/`,
+    ``,
+    `*Android Users (Direct APK Download):*`,
+    `${origin}/downloads/tejaskp-employee-release.apk`,
+    `(Login with your Name + <name>@1234)`,
+    ``,
+    `*iPhone / iPad Users (Safari App Install):*`,
+    `1. Open ${origin}/ in Safari`,
+    `2. Tap the Share button at the bottom`,
+    `3. Tap "Add to Home Screen" -> "Add"`
+  ].join('\n');
+  window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+};
+
+window.copyPortalAppLink = async function () {
+  const url = `${window.location.origin}/`;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast(`Copied link: ${url}`);
+  } catch {
+    showToast(url, 4500);
+  }
+};
 window.openDownloadCenterModal = promptInstallPwa;
 document.getElementById('installPwaBtn').addEventListener('click', promptInstallPwa);
 document.getElementById('installPwaBtnLogin').addEventListener('click', promptInstallPwa);
