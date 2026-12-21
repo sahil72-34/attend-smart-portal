@@ -28,12 +28,13 @@
   <!-- Leaflet for Interactive Home & Admin GPS Maps -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="style.css?v=32" />
-  <script defer src="script.js?v=32"></script>
-  <script defer src="ai-workspace.js?v=32"></script>
-  <script defer src="gps-portal.js?v=32"></script>
+  <link rel="stylesheet" href="style.css?v=33" />
+  <script defer src="script.js?v=33"></script>
+  <script defer src="ai-workspace.js?v=33"></script>
+  <script defer src="gps-portal.js?v=33"></script>
 </head>
 <body>
+  <div id="topProgressBar" class="top-progress-bar hidden" aria-hidden="true"></div>
 
   <!-- ================= LOGIN VIEW ================= -->
   <div id="loginView" class="login-shell">
@@ -276,6 +277,12 @@
               <button id="empChangePasswordBtn" class="btn-outline-sm" type="button">
                 <i class="fa-solid fa-key"></i> Change Password
               </button>
+              <button type="button" class="btn-outline-sm" onclick="switchTab('markTab')">
+                <i class="fa-solid fa-calendar-check"></i> Attendance History
+              </button>
+              <button type="button" class="btn-outline-sm" onclick="switchTab('gpsAttendanceTab')">
+                <i class="fa-solid fa-location-crosshairs"></i> GPS &amp; Leave
+              </button>
             </div>
           </div>
           <div id="empLiveLocationCard" class="live-loc-banner hidden">
@@ -338,6 +345,40 @@
               <h4 style="margin: 0 0 8px;"><i class="fa-solid fa-folder-open"></i> My Uploaded Files &amp; History</h4>
               <div id="empDashSubmissionsList" class="ai-history-list"></div>
             </div>
+          </div>
+        </div>
+
+        <!-- Admin Quick Shortcuts Card (1-Tap Navigation on Mobile & Desktop) -->
+        <div id="adminQuickActionsCard" class="card-box form-pad hidden" style="margin-bottom: 20px;">
+          <div class="card-head-row" style="margin-bottom: 10px;">
+            <h3 style="margin: 0;"><i class="fa-solid fa-bolt" style="color: #fbbf24;"></i> Quick Controls</h3>
+            <span class="muted-sm">1-Tap Access for Daily Operations</span>
+          </div>
+          <div class="quick-actions-grid">
+            <button type="button" class="quick-action-tile" onclick="switchTab('markTab')">
+              <i class="fa-solid fa-calendar-check" style="color: #10b981;"></i>
+              <span><strong>Attendance</strong><small>Mark P / A / L</small></span>
+            </button>
+            <button type="button" class="quick-action-tile" onclick="switchTab('aiTasksTab')">
+              <i class="fa-solid fa-brain" style="color: #8b5cf6;"></i>
+              <span><strong>Work &amp; Tasks</strong><small>Done vs Pending</small></span>
+            </button>
+            <button type="button" class="quick-action-tile" onclick="switchTab('membersTab')">
+              <i class="fa-solid fa-users" style="color: #3b82f6;"></i>
+              <span><strong>Employees</strong><small>Profiles &amp; History</small></span>
+            </button>
+            <button type="button" class="quick-action-tile" onclick="switchTab('adminGpsTab')">
+              <i class="fa-solid fa-map-location-dot" style="color: #06b6d4;"></i>
+              <span><strong>GPS Map</strong><small>Approve Locations</small></span>
+            </button>
+            <button type="button" class="quick-action-tile" onclick="switchTab('penaltiesTab')">
+              <i class="fa-solid fa-gavel" style="color: #f59e0b;"></i>
+              <span><strong>Penalties &amp; WA</strong><small>Warnings &amp; Fines</small></span>
+            </button>
+            <button type="button" class="quick-action-tile" onclick="switchTab('reportTab')">
+              <i class="fa-solid fa-file-export" style="color: #ec4899;"></i>
+              <span><strong>Reports</strong><small>Excel &amp; PDF</small></span>
+            </button>
           </div>
         </div>
 

@@ -270,6 +270,7 @@ function configureRoleUI() {
 
   document.getElementById('employeeQuickCard').classList.toggle('hidden', !isEmployee);
   document.getElementById('employeeWorkUploadCard')?.classList.toggle('hidden', !isEmployee);
+  document.getElementById('adminQuickActionsCard')?.classList.toggle('hidden', !isManager);
   document.getElementById('adminLiveLocationsCard').classList.toggle('hidden', !isManager);
   document.getElementById('guardQuickCard').classList.toggle('hidden', !isGuard);
 
@@ -448,6 +449,8 @@ document.getElementById('attendanceDate').addEventListener('change', (e) => {
 
 async function loadActiveTabData() {
   if (!state.user) return;
+  const bar = document.getElementById('topProgressBar');
+  if (bar) bar.classList.remove('hidden');
   try {
     if (state.activeTab === 'dashboardTab') await loadDashboard();
     else if (state.activeTab === 'aiTasksTab') await window.loadAiTasksTab?.();
@@ -464,6 +467,8 @@ async function loadActiveTabData() {
     else if (state.activeTab === 'settingsTab') await loadSettingsTab();
   } catch (err) {
     showToast(err.message);
+  } finally {
+    if (bar) bar.classList.add('hidden');
   }
 }
 
